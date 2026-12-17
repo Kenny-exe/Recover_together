@@ -365,9 +365,10 @@ class RecoveryResourceTest {
         assertTrue(response.isPartnerNotified());
         assertTrue(response.getFallbackResources().isEmpty());
         verify(notificationService).createNotification(
-                partnerUser,
-                NotificationType.SUPPORT_REQUEST,
-                "Your partner may need some support right now."
+                eq(partnerUser),
+                eq(NotificationType.SUPPORT_REQUEST),
+                eq("Your partner may need some support right now."),
+                anyMap()
         );
         verify(supportRequestRepository).save(any(SupportRequest.class));
     }

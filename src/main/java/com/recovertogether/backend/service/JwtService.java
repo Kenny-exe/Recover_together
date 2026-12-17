@@ -1,5 +1,6 @@
 package com.recovertogether.backend.service;
 
+import com.recovertogether.backend.entity.User;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.ExpiredJwtException;
 import io.jsonwebtoken.Jwts;
@@ -40,6 +41,16 @@ public class JwtService {
         INVALID
     }
 
+    /**
+     * Single-pass parse result so request filters verify the signature once and
+     * resolve either immutable userId (preferred) or legacy email subject.
+     */
+    public record ParsedToken(TokenValidationResult status, Long userId, String subject, Date issuedAt) {
+        public boolean isValid() {
+            return status == TokenValidationResult.VALID;
+        }
+    }
+
     @Value("${jwt.secret}")
     private String secret;
 
@@ -48,6 +59,30 @@ public class JwtService {
 
     private SecretKey getSigningKey() {
         return Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Issues an access token keyed by the user's immutable database ID so that
+     * changing a profile email never breaks an active session.
+     */
+    public String generateToken(User user) {
+        return generateToken(user, expirationtime);
+    }
+
+    public String generateToken(User user, long customExpirationMillis) {
+        if (user == null) {
+            throw new IllegalArgumentException("User is required to generate a token");
+        }
+        if (user.getId() == null) {
+            return generateToken(user.getEmail(), customExpirationMillis);
+        }
+        return Jwts.builder()
+                .subject(String.valueOf(user.getId()))
+                .claim("uid", user.getId())
+                .issuedAt(new Date())
+                .expiration(new Date(System.currentTimeMillis() + customExpirationMillis))
+                .signWith(getSigningKey())
+                .compact();
     }
 
     public String generateToken(String email) {
@@ -66,6 +101,39 @@ public class JwtService {
                 .expiration(new Date(System.currentTimeMillis() + customExpirationMillis))
                 .signWith(getSigningKey())
                 .compact();
+    }
+
+    public ParsedToken parseToken(String token) {
+        try {
+            Claims claims = extractAllClaims(token);
+            return new ParsedToken(
+                    TokenValidationResult.VALID,
+                    extractUserId(claims),
+                    claims.getSubject(),
+                    claims.getIssuedAt()
+            );
+        } catch (ExpiredJwtException e) {
+            logger.debug("Token expired: {}", e.getMessage());
+            return new ParsedToken(TokenValidationResult.EXPIRED, null, null, null);
+        } catch (Exception e) {
+            logger.debug("Token invalid: {}", e.getMessage());
+            return new ParsedToken(TokenValidationResult.INVALID, null, null, null);
+        }
+    }
+
+    private Long extractUserId(Claims claims) {
+        Object uidClaim = claims.get("uid");
+        if (uidClaim instanceof Number number) {
+            return number.longValue();
+        }
+        if (uidClaim instanceof String text && !text.isBlank()) {
+            try {
+                return Long.parseLong(text);
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        return null;
     }
 
     public String extractEmail(String token) {
@@ -92,19 +160,7 @@ public class JwtService {
     }
 
     public TokenValidationResult validateTokenDetailed(String token) {
-        try {
-            Jwts.parser()
-                    .verifyWith(getSigningKey())
-                    .build()
-                    .parseSignedClaims(token);
-            return TokenValidationResult.VALID;
-        } catch (ExpiredJwtException e) {
-            logger.debug("Token expired: {}", e.getMessage());
-            return TokenValidationResult.EXPIRED;
-        } catch (Exception e) {
-            logger.debug("Token invalid: {}", e.getMessage());
-            return TokenValidationResult.INVALID;
-        }
+        return parseToken(token).status();
     }
 
     public boolean validateToken(String token) {

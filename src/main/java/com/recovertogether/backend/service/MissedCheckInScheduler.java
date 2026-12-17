@@ -20,8 +20,12 @@ import java.util.List;
 @Service
 public class MissedCheckInScheduler
 {
-    /** Local hour after which a missing check-in is reported to the partner. */
-    private static final int MISSED_CHECKIN_HOUR = 21;
+    /**
+     * Local hour after which a missing check-in is reported to the partner.
+     * Runs at 22:00 local so EVENING and ANYTIME reminder windows (which end
+     * at 22:00) always get to fire before the partner is alerted.
+     */
+    private static final int MISSED_CHECKIN_HOUR = 22;
 
     private final PartnerRequestRepository partnerRequestRepository;
     private final DailyCheckInRepository dailyCheckInRepository;
@@ -42,7 +46,7 @@ public class MissedCheckInScheduler
 
     /**
      * Runs every 15 minutes so every IANA offset (including :30 and :45
-     * zones) passes through 21:00 local. Duplicate protection is per user-local
+     * zones) passes through 22:00 local. Duplicate protection is per user-local
      * day, so repeated runs cannot send the same alert twice.
      */
     @Scheduled(cron = "${checkin.missed.cron:0 */15 * * * *}")
@@ -82,7 +86,8 @@ public class MissedCheckInScheduler
 
         // Notification timestamps are server-local. Convert the start of the
         // user's local day into the server zone so an alert from a previous
-        // local day never suppresses today's.
+        // local day never suppresses today's, and dedupe by (receiver, type,
+        // day) so display-name edits never trigger duplicate alerts.
         LocalDateTime startOfUserDayOnServer =
                 userToday.atStartOfDay(userNow.getZone())
                         .withZoneSameInstant(ZoneId.systemDefault())
@@ -91,10 +96,9 @@ public class MissedCheckInScheduler
 
         boolean alreadyExists =
                 notificationRepository
-                        .existsByReceiverAndTypeAndMessageAndCreatedAtAfter(
+                        .existsByReceiverAndTypeAndCreatedAtAfter(
                                 partner,
                                 NotificationType.MISSED_CHECKIN,
-                                message,
                                 startOfUserDayOnServer
                         );
 

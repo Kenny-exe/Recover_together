@@ -8,6 +8,7 @@ public class CheckInStatsResponse
     private double successRate;
     private int currentStreak;
     private int bestStreak;
+    private long cleanDays;
 
     public CheckInStatsResponse(
             long totalCheckIns,
@@ -17,12 +18,25 @@ public class CheckInStatsResponse
             int currentStreak,
             int bestStreak)
     {
+        this(totalCheckIns, successCount, relapseCount, successRate, currentStreak, bestStreak, 0L);
+    }
+
+    public CheckInStatsResponse(
+            long totalCheckIns,
+            long successCount,
+            long relapseCount,
+            double successRate,
+            int currentStreak,
+            int bestStreak,
+            long cleanDays)
+    {
         this.totalCheckIns = totalCheckIns;
         this.successCount = successCount;
         this.relapseCount = relapseCount;
         this.successRate = successRate;
         this.currentStreak = currentStreak;
         this.bestStreak = bestStreak;
+        this.cleanDays = cleanDays;
     }
 
     public long getTotalCheckIns() { return totalCheckIns; }
@@ -36,4 +50,6 @@ public class CheckInStatsResponse
     public int getCurrentStreak() { return currentStreak; }
 
     public int getBestStreak() { return bestStreak; }
+
+    public long getCleanDays() { return cleanDays; }
 }

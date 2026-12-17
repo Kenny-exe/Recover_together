@@ -38,6 +38,7 @@ services:
       db:
         condition: service_healthy
     environment:
+      TZ: UTC
       SPRING_PROFILES_ACTIVE: prod
       DB_URL: jdbc:postgresql://db:5432/recovertogether
       DB_USERNAME: ${DB_USERNAME:-postgres}

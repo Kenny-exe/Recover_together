@@ -91,34 +91,35 @@ class NotificationServiceTest {
     }
 
     @Test
-    @DisplayName("LIST: without cursor uses recent-first query, honors limit bounds (1..100)")
+    @DisplayName("LIST: without cursor uses DB-level id DESC query and clamps limit bounds (1..100)")
     void testListWithoutCursorClampsLimit() {
-        when(notificationRepository.findByReceiverOrderByCreatedAtDesc(currentUser)).thenReturn(List.of());
+        when(notificationRepository.findByReceiverOrderByIdDesc(eq(currentUser), any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(List.of());
 
         List<NotificationResponse> zeroResult = notificationService.getNotifications(0, null);
         assertTrue(zeroResult.isEmpty());
-        verify(notificationRepository).findByReceiverOrderByCreatedAtDesc(currentUser);
+        verify(notificationRepository).findByReceiverOrderByIdDesc(currentUser, org.springframework.data.domain.PageRequest.of(0, 1));
 
-        // Re-stub is fine: same query executed again for the 500 case.
-        when(notificationRepository.findByReceiverOrderByCreatedAtDesc(currentUser)).thenReturn(List.of());
         List<NotificationResponse> overflowResult = notificationService.getNotifications(500, null);
         assertTrue(overflowResult.isEmpty());
-        verify(notificationRepository, times(2)).findByReceiverOrderByCreatedAtDesc(currentUser);
+        verify(notificationRepository).findByReceiverOrderByIdDesc(currentUser, org.springframework.data.domain.PageRequest.of(0, 100));
 
-        verify(notificationRepository, never()).findByReceiverAndIdLessThanOrderByCreatedAtDesc(any(), any());
+        verify(notificationRepository, never()).findByReceiverAndIdLessThanOrderByIdDesc(any(), any(), any());
     }
 
     @Test
-    @DisplayName("LIST: with cursor delegates to the beforeId query")
+    @DisplayName("LIST: with cursor delegates to DB-level beforeId id DESC query")
     void testListWithCursor() {
-        when(notificationRepository.findByReceiverAndIdLessThanOrderByCreatedAtDesc(currentUser, 50L))
+        when(notificationRepository.findByReceiverAndIdLessThanOrderByIdDesc(
+                currentUser, 50L, org.springframework.data.domain.PageRequest.of(0, 20)))
                 .thenReturn(List.of(notification(49L, NotificationType.NEW_MESSAGE, "older")));
 
         List<NotificationResponse> result = notificationService.getNotifications(20, 50L);
 
         assertEquals(1, result.size());
-        verify(notificationRepository, never()).findByReceiverOrderByCreatedAtDesc(any());
-        verify(notificationRepository).findByReceiverAndIdLessThanOrderByCreatedAtDesc(currentUser, 50L);
+        verify(notificationRepository, never()).findByReceiverOrderByIdDesc(any(), any());
+        verify(notificationRepository).findByReceiverAndIdLessThanOrderByIdDesc(
+                currentUser, 50L, org.springframework.data.domain.PageRequest.of(0, 20));
     }
 
     @Test
@@ -215,5 +216,48 @@ class NotificationServiceTest {
             assertNotNull(NotificationService.titleFor(type));
             assertFalse(NotificationService.titleFor(type).isBlank());
         }
+    }
+
+    @Test
+    @DisplayName("DISCREET PUSH: masks sensitive lock-screen push copy while keeping in-app notification & deep-link intact")
+    void testDiscreetPushMasksLockScreenCopy() {
+        currentUser.setDiscreetNotifications(true);
+
+        notificationService.createNotification(
+                currentUser,
+                NotificationType.PARTNER_RELAPSE,
+                "Bob reported a relapse today");
+
+        ArgumentCaptor<Notification> savedCaptor = ArgumentCaptor.forClass(Notification.class);
+        verify(notificationRepository).save(savedCaptor.capture());
+        assertEquals("Bob reported a relapse today", savedCaptor.getValue().getMessage(),
+                "In-app inbox must preserve full message");
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<java.util.Map<String, String>> dataCaptor = ArgumentCaptor.forClass(java.util.Map.class);
+        verify(pushNotificationService).push(
+                eq(currentUser),
+                eq("RecoverTogether"),
+                eq("You have a new update"),
+                dataCaptor.capture());
+        assertEquals("PARTNER_RELAPSE", dataCaptor.getValue().get("type"));
+        assertEquals("partner", dataCaptor.getValue().get("screen"));
+    }
+
+    @Test
+    @DisplayName("DISCREET PUSH: SOS alert still signals urgency without leaking sensitive terms")
+    void testDiscreetPushSosAlertCopy() {
+        currentUser.setDiscreetNotifications(true);
+
+        notificationService.createNotification(
+                currentUser,
+                NotificationType.SOS_ALERT,
+                "Bob NEEDS SUPPORT IMMEDIATELY");
+
+        verify(pushNotificationService).push(
+                eq(currentUser),
+                eq("Urgent update"),
+                eq("Urgent update — open the app"),
+                anyMap());
     }
 }

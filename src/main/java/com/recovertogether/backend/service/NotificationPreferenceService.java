@@ -55,6 +55,7 @@ public class NotificationPreferenceService
     {
         return new NotificationPreferencesResponse(
                 user.isPushNotificationsEnabled(),
+                user.isDiscreetNotifications(),
                 user.isQuietHoursEnabled(),
                 user.getQuietHoursStart(),
                 user.getQuietHoursEnd(),
@@ -79,6 +80,10 @@ public class NotificationPreferenceService
         boolean pushEnabled = request.getPushNotificationsEnabled() != null
                 ? request.getPushNotificationsEnabled()
                 : user.isPushNotificationsEnabled();
+
+        boolean discreet = request.getDiscreetNotifications() != null
+                ? request.getDiscreetNotifications()
+                : user.isDiscreetNotifications();
 
         boolean quietEnabled = request.getQuietHoursEnabled() != null
                 ? request.getQuietHoursEnabled()
@@ -107,11 +112,13 @@ public class NotificationPreferenceService
         }
 
         boolean userChanged = request.getPushNotificationsEnabled() != null
+                || request.getDiscreetNotifications() != null
                 || request.getQuietHoursEnabled() != null
                 || request.getQuietHoursStart() != null
                 || request.getQuietHoursEnd() != null;
 
         user.setPushNotificationsEnabled(pushEnabled);
+        user.setDiscreetNotifications(discreet);
         user.setQuietHoursEnabled(quietEnabled);
         user.setQuietHoursStart(quietStart);
         user.setQuietHoursEnd(quietEnd);

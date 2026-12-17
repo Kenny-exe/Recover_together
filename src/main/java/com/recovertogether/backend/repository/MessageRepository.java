@@ -48,4 +48,6 @@ public interface MessageRepository
     boolean existsBySenderAndSosAlertTrueAndCreatedAtAfter(User sender, LocalDateTime time);
 
     long countByReceiverAndReadFalse(User receiver);
+
+    long countByReceiverAndSenderAndReadFalse(User receiver, User sender);
 }

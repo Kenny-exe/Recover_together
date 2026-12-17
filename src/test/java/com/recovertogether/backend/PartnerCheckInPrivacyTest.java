@@ -131,7 +131,8 @@ class PartnerCheckInPrivacyTest {
         checkIn2.setCreatedAt(LocalDateTime.now().minusDays(2));
 
         when(partnerRequestService.getCurrentPartnerUser()).thenReturn(partner);
-        when(dailyCheckInRepository.findByUserOrderByDateDesc(partner)).thenReturn(List.of(checkIn1, checkIn2));
+        when(dailyCheckInRepository.findByUserOrderByDateDesc(partner, org.springframework.data.domain.PageRequest.of(0, 30)))
+                .thenReturn(List.of(checkIn1, checkIn2));
 
         List<PartnerCheckInResponse> history = partnerCheckInService.getPartnerHistory(30);
 
@@ -175,7 +176,7 @@ class PartnerCheckInPrivacyTest {
 
         assertEquals(HttpStatus.NOT_FOUND, ex.getStatusCode());
         assertEquals("No partner found", ex.getReason());
-        verify(dailyCheckInRepository, never()).findByUserOrderByDateDesc(any());
+        verify(dailyCheckInRepository, never()).findByUserOrderByDateDesc(any(), any());
     }
 
     @Test

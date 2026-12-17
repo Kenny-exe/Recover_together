@@ -31,3 +31,8 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### Local debug logs and e2e captures ###
+*.log
+logcat_*.txt
+e2e_*.png

@@ -36,13 +36,16 @@ public class RateLimitFilter extends OncePerRequestFilter
 {
     private static final Logger logger = LoggerFactory.getLogger(RateLimitFilter.class);
 
-    /** Public, unauthenticated endpoints that brute-force traffic targets. */
+    /** Public auth and high-value abuse endpoints protected per IP + path. */
     static final Set<String> PROTECTED_PATHS = Set.of(
             "/auth/login",
             "/auth/refresh",
             "/auth/forgot-password",
             "/auth/reset-password",
-            "/users/register");
+            "/users/register",
+            "/users/search",
+            "/partner/invite/accept",
+            "/support/request");
 
     /** Fixed window length: all counts reset on each minute boundary. */
     static final long WINDOW_MILLIS = 60_000L;

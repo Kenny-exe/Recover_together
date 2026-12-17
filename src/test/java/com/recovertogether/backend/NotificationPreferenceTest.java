@@ -410,4 +410,19 @@ class NotificationPreferenceTest {
         assertFalse(response.isPushNotificationsEnabled());
         verify(userRepository).save(user);
     }
+
+    @Test
+    @DisplayName("UPDATE: discreetNotifications toggles lock-screen privacy without changing other settings")
+    void testUpdateDiscreetNotifications() {
+        when(userRepository.save(user)).thenReturn(user);
+        when(notificationPreferenceRepository.findByUser(user)).thenReturn(List.of());
+
+        NotificationPreferencesResponse response = service.updatePreferences(user,
+                new NotificationPreferencesRequest(null, true, null, null, null, null));
+
+        assertTrue(response.isDiscreetNotifications());
+        assertTrue(response.isPushNotificationsEnabled());
+        assertTrue(user.isDiscreetNotifications());
+        verify(userRepository).save(user);
+    }
 }

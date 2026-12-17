@@ -129,7 +129,15 @@ public class CheckInReminderService {
         }
     }
 
-    private void processDueSchedule(CheckInReminderSchedule schedule, LocalDate date) {
+    @Transactional
+    protected void processDueSchedule(CheckInReminderSchedule schedule, LocalDate date) {
+        if (schedule.getId() != null) {
+            if (reminderScheduleRepository.markSentIfUnsent(schedule.getId()) == 0) {
+                return;
+            }
+            schedule.setSent(true);
+        }
+
         boolean alreadyCheckedIn = dailyCheckInRepository.findByUserAndDate(schedule.getUser(), date).isPresent();
 
         if (!alreadyCheckedIn) {
@@ -140,7 +148,9 @@ public class CheckInReminderService {
             );
         }
 
-        schedule.setSent(true);
-        reminderScheduleRepository.save(schedule);
+        if (schedule.getId() == null) {
+            schedule.setSent(true);
+            reminderScheduleRepository.save(schedule);
+        }
     }
 }

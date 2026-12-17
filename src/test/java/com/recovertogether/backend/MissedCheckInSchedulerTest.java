@@ -34,8 +34,8 @@ import static org.mockito.Mockito.*;
 class MissedCheckInSchedulerTest {
 
     private static final LocalDate LOCAL_DAY = LocalDate.of(2026, 10, 28);
-    private static final ZonedDateTime NINE_PM_UTC =
-            ZonedDateTime.of(2026, 10, 28, 21, 0, 0, 0, ZoneOffset.UTC);
+    private static final ZonedDateTime TEN_PM_UTC =
+            ZonedDateTime.of(2026, 10, 28, 22, 0, 0, 0, ZoneOffset.UTC);
 
     @Mock
     private PartnerRequestRepository partnerRequestRepository;
@@ -84,7 +84,7 @@ class MissedCheckInSchedulerTest {
         when(dailyCheckInRepository.findByUserAndDate(userB, LOCAL_DAY))
                 .thenReturn(Optional.of(new DailyCheckIn()));
 
-        scheduler.checkMissedCheckIns(NINE_PM_UTC);
+        scheduler.checkMissedCheckIns(TEN_PM_UTC);
 
         verifyNoInteractions(notificationService);
         verifyNoInteractions(notificationRepository);
@@ -99,12 +99,11 @@ class MissedCheckInSchedulerTest {
                 .thenReturn(Optional.empty());
         when(dailyCheckInRepository.findByUserAndDate(userB, LOCAL_DAY))
                 .thenReturn(Optional.of(new DailyCheckIn()));
-        when(notificationRepository.existsByReceiverAndTypeAndMessageAndCreatedAtAfter(
-                eq(userB), eq(NotificationType.MISSED_CHECKIN),
-                eq("Alice missed today's check-in"), any(LocalDateTime.class)))
+        when(notificationRepository.existsByReceiverAndTypeAndCreatedAtAfter(
+                eq(userB), eq(NotificationType.MISSED_CHECKIN), any(LocalDateTime.class)))
                 .thenReturn(false);
 
-        scheduler.checkMissedCheckIns(NINE_PM_UTC);
+        scheduler.checkMissedCheckIns(TEN_PM_UTC);
 
         verify(notificationService).createNotification(
                 userB, NotificationType.MISSED_CHECKIN, "Alice missed today's check-in");
@@ -121,12 +120,11 @@ class MissedCheckInSchedulerTest {
                 .thenReturn(Optional.of(new DailyCheckIn()));
         when(dailyCheckInRepository.findByUserAndDate(userB, LOCAL_DAY))
                 .thenReturn(Optional.empty());
-        when(notificationRepository.existsByReceiverAndTypeAndMessageAndCreatedAtAfter(
-                eq(userA), eq(NotificationType.MISSED_CHECKIN),
-                eq("Bob missed today's check-in"), any(LocalDateTime.class)))
+        when(notificationRepository.existsByReceiverAndTypeAndCreatedAtAfter(
+                eq(userA), eq(NotificationType.MISSED_CHECKIN), any(LocalDateTime.class)))
                 .thenReturn(false);
 
-        scheduler.checkMissedCheckIns(NINE_PM_UTC);
+        scheduler.checkMissedCheckIns(TEN_PM_UTC);
 
         verify(notificationService).createNotification(
                 userA, NotificationType.MISSED_CHECKIN, "Bob missed today's check-in");
@@ -143,16 +141,14 @@ class MissedCheckInSchedulerTest {
                 .thenReturn(Optional.empty());
         when(dailyCheckInRepository.findByUserAndDate(userB, LOCAL_DAY))
                 .thenReturn(Optional.empty());
-        when(notificationRepository.existsByReceiverAndTypeAndMessageAndCreatedAtAfter(
-                eq(userB), eq(NotificationType.MISSED_CHECKIN),
-                eq("Alice missed today's check-in"), any(LocalDateTime.class)))
+        when(notificationRepository.existsByReceiverAndTypeAndCreatedAtAfter(
+                eq(userB), eq(NotificationType.MISSED_CHECKIN), any(LocalDateTime.class)))
                 .thenReturn(false);
-        when(notificationRepository.existsByReceiverAndTypeAndMessageAndCreatedAtAfter(
-                eq(userA), eq(NotificationType.MISSED_CHECKIN),
-                eq("Bob missed today's check-in"), any(LocalDateTime.class)))
+        when(notificationRepository.existsByReceiverAndTypeAndCreatedAtAfter(
+                eq(userA), eq(NotificationType.MISSED_CHECKIN), any(LocalDateTime.class)))
                 .thenReturn(false);
 
-        scheduler.checkMissedCheckIns(NINE_PM_UTC);
+        scheduler.checkMissedCheckIns(TEN_PM_UTC);
 
         verify(notificationService).createNotification(
                 userB, NotificationType.MISSED_CHECKIN, "Alice missed today's check-in");
@@ -169,16 +165,14 @@ class MissedCheckInSchedulerTest {
                 .thenReturn(Optional.empty());
         when(dailyCheckInRepository.findByUserAndDate(userB, LOCAL_DAY))
                 .thenReturn(Optional.empty());
-        when(notificationRepository.existsByReceiverAndTypeAndMessageAndCreatedAtAfter(
-                eq(userB), eq(NotificationType.MISSED_CHECKIN),
-                eq("Alice missed today's check-in"), any(LocalDateTime.class)))
+        when(notificationRepository.existsByReceiverAndTypeAndCreatedAtAfter(
+                eq(userB), eq(NotificationType.MISSED_CHECKIN), any(LocalDateTime.class)))
                 .thenReturn(true);
-        when(notificationRepository.existsByReceiverAndTypeAndMessageAndCreatedAtAfter(
-                eq(userA), eq(NotificationType.MISSED_CHECKIN),
-                eq("Bob missed today's check-in"), any(LocalDateTime.class)))
+        when(notificationRepository.existsByReceiverAndTypeAndCreatedAtAfter(
+                eq(userA), eq(NotificationType.MISSED_CHECKIN), any(LocalDateTime.class)))
                 .thenReturn(true);
 
-        scheduler.checkMissedCheckIns(NINE_PM_UTC);
+        scheduler.checkMissedCheckIns(TEN_PM_UTC);
 
         verifyNoInteractions(notificationService);
     }
@@ -192,29 +186,28 @@ class MissedCheckInSchedulerTest {
                 .thenReturn(Optional.empty());
         when(dailyCheckInRepository.findByUserAndDate(userB, LOCAL_DAY))
                 .thenReturn(Optional.of(new DailyCheckIn()));
-        when(notificationRepository.existsByReceiverAndTypeAndMessageAndCreatedAtAfter(
-                eq(userB), eq(NotificationType.MISSED_CHECKIN),
-                eq("Alice missed today's check-in"), any(LocalDateTime.class)))
+        when(notificationRepository.existsByReceiverAndTypeAndCreatedAtAfter(
+                eq(userB), eq(NotificationType.MISSED_CHECKIN), any(LocalDateTime.class)))
                 .thenReturn(false)
                 .thenReturn(true);
 
-        // 21:00, 21:15, 21:30 and 21:45 local all fall inside the alert hour.
-        scheduler.checkMissedCheckIns(NINE_PM_UTC);
-        scheduler.checkMissedCheckIns(NINE_PM_UTC.plusMinutes(15));
-        scheduler.checkMissedCheckIns(NINE_PM_UTC.plusMinutes(30));
-        scheduler.checkMissedCheckIns(NINE_PM_UTC.plusMinutes(45));
+        // 22:00, 22:15, 22:30 and 22:45 local all fall inside the alert hour.
+        scheduler.checkMissedCheckIns(TEN_PM_UTC);
+        scheduler.checkMissedCheckIns(TEN_PM_UTC.plusMinutes(15));
+        scheduler.checkMissedCheckIns(TEN_PM_UTC.plusMinutes(30));
+        scheduler.checkMissedCheckIns(TEN_PM_UTC.plusMinutes(45));
 
         verify(notificationService, times(1)).createNotification(
                 userB, NotificationType.MISSED_CHECKIN, "Alice missed today's check-in");
     }
 
     @Test
-    @DisplayName("Outside 21:00 local -> no evaluation and no notifications")
+    @DisplayName("Outside 22:00 local (including 21:00 during EVENING/ANYTIME window) -> no notifications")
     void testOutsideAlertHourDoesNothing() {
         when(partnerRequestRepository.findByStatus(PartnerRequestStatus.ACCEPTED))
                 .thenReturn(List.of(partnership));
 
-        scheduler.checkMissedCheckIns(NINE_PM_UTC.withHour(20));
+        scheduler.checkMissedCheckIns(TEN_PM_UTC.withHour(21));
 
         verifyNoInteractions(dailyCheckInRepository);
         verifyNoInteractions(notificationRepository);
@@ -222,25 +215,24 @@ class MissedCheckInSchedulerTest {
     }
 
     @Test
-    @DisplayName("Each user is evaluated at 21:00 in their own timezone")
+    @DisplayName("Each user is evaluated at 22:00 in their own timezone")
     void testUsersEvaluatedInTheirOwnTimezone() {
-        // Bob is in Tokyo (UTC+9), so 12:00 UTC is 21:00 for him. Alice in UTC is at 12:00.
+        // Bob is in Tokyo (UTC+9), so 13:00 UTC is 22:00 for him. Alice in UTC is at 13:00.
         userB.setTimezone("Asia/Tokyo");
-        ZonedDateTime noonUtc =
-                ZonedDateTime.of(2026, 10, 28, 12, 0, 0, 0, ZoneOffset.UTC);
+        ZonedDateTime onePmUtc =
+                ZonedDateTime.of(2026, 10, 28, 13, 0, 0, 0, ZoneOffset.UTC);
 
         when(partnerRequestRepository.findByStatus(PartnerRequestStatus.ACCEPTED))
                 .thenReturn(List.of(partnership));
         when(dailyCheckInRepository.findByUserAndDate(userB, LOCAL_DAY))
                 .thenReturn(Optional.empty());
-        when(notificationRepository.existsByReceiverAndTypeAndMessageAndCreatedAtAfter(
-                eq(userA), eq(NotificationType.MISSED_CHECKIN),
-                eq("Bob missed today's check-in"), any(LocalDateTime.class)))
+        when(notificationRepository.existsByReceiverAndTypeAndCreatedAtAfter(
+                eq(userA), eq(NotificationType.MISSED_CHECKIN), any(LocalDateTime.class)))
                 .thenReturn(false);
 
-        scheduler.checkMissedCheckIns(noonUtc);
+        scheduler.checkMissedCheckIns(onePmUtc);
 
-        // Alice is not at 21:00 yet, so her missed check-in is not reported.
+        // Alice is not at 22:00 yet, so her missed check-in is not reported.
         verify(dailyCheckInRepository, never()).findByUserAndDate(eq(userA), any());
         verify(notificationService).createNotification(
                 userA, NotificationType.MISSED_CHECKIN, "Bob missed today's check-in");
@@ -253,9 +245,9 @@ class MissedCheckInSchedulerTest {
     void testDuplicateCutoffUsesUserLocalDayStart() {
         ZoneId kolkata = ZoneId.of("Asia/Kolkata");
         userA.setTimezone(kolkata.getId());
-        // 15:30 UTC == 21:00 in Kolkata (UTC+5:30).
-        ZonedDateTime kolkataNinePm =
-                ZonedDateTime.of(2026, 10, 28, 15, 30, 0, 0, ZoneOffset.UTC);
+        // 16:30 UTC == 22:00 in Kolkata (UTC+5:30).
+        ZonedDateTime kolkataTenPm =
+                ZonedDateTime.of(2026, 10, 28, 16, 30, 0, 0, ZoneOffset.UTC);
 
         LocalDateTime expectedCutoff = LOCAL_DAY
                 .atStartOfDay(kolkata)
@@ -267,12 +259,11 @@ class MissedCheckInSchedulerTest {
                 .thenReturn(List.of(partnership));
         when(dailyCheckInRepository.findByUserAndDate(userA, LOCAL_DAY))
                 .thenReturn(Optional.empty());
-        when(notificationRepository.existsByReceiverAndTypeAndMessageAndCreatedAtAfter(
-                eq(userB), eq(NotificationType.MISSED_CHECKIN),
-                eq("Alice missed today's check-in"), eq(expectedCutoff)))
+        when(notificationRepository.existsByReceiverAndTypeAndCreatedAtAfter(
+                eq(userB), eq(NotificationType.MISSED_CHECKIN), eq(expectedCutoff)))
                 .thenReturn(false);
 
-        scheduler.checkMissedCheckIns(kolkataNinePm);
+        scheduler.checkMissedCheckIns(kolkataTenPm);
 
         verify(notificationService).createNotification(
                 userB, NotificationType.MISSED_CHECKIN, "Alice missed today's check-in");

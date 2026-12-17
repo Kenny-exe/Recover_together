@@ -252,13 +252,14 @@ class AuthenticationHardeningTest {
     // =========================================================================
 
     @Test
-    @DisplayName("Refresh 1: Valid refresh token rotates and revokes old token")
+    @DisplayName("Refresh 1: Valid refresh token rotates and atomically revokes old token")
     void testRefreshTokenRotationSuccess() {
         String rawOldToken = "secure-random-raw-token-1234567890";
         String tokenHash = refreshTokenService.hashToken(rawOldToken);
 
         RefreshToken oldEntity = new RefreshToken(alice, tokenHash, LocalDateTime.now().plusDays(30));
         when(refreshTokenRepository.findByTokenHash(tokenHash)).thenReturn(Optional.of(oldEntity));
+        when(refreshTokenRepository.markRevokedIfActive(oldEntity.getId())).thenReturn(1);
 
         RefreshTokenService.RotationResult result = refreshTokenService.rotateRefreshToken(rawOldToken);
 
@@ -267,11 +268,30 @@ class AuthenticationHardeningTest {
         assertNotNull(result.newRefreshToken());
         assertNotEquals(rawOldToken, result.newRefreshToken());
 
-        // Old entity marked revoked
+        // Old entity atomically revoked
         assertTrue(oldEntity.isRevoked());
-        verify(refreshTokenRepository).save(oldEntity);
+        verify(refreshTokenRepository).markRevokedIfActive(oldEntity.getId());
         // New token saved
         verify(refreshTokenRepository).save(argThat(r -> !r.isRevoked() && r.getUser().equals(alice)));
+    }
+
+    @Test
+    @DisplayName("Refresh 1b: Concurrent replay when atomic markRevokedIfActive returns 0 revokes all sessions")
+    void testRefreshTokenConcurrentReplayRevokesAllSessions() {
+        String rawOldToken = "concurrent-replay-token";
+        String tokenHash = refreshTokenService.hashToken(rawOldToken);
+
+        RefreshToken oldEntity = new RefreshToken(alice, tokenHash, LocalDateTime.now().plusDays(30));
+        when(refreshTokenRepository.findByTokenHash(tokenHash)).thenReturn(Optional.of(oldEntity));
+        when(refreshTokenRepository.markRevokedIfActive(oldEntity.getId())).thenReturn(0);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> refreshTokenService.rotateRefreshToken(rawOldToken));
+
+        assertEquals(HttpStatus.UNAUTHORIZED, ex.getStatusCode());
+        assertEquals("Invalid or revoked refresh token", ex.getReason());
+        verify(refreshTokenRepository).revokeAllByUser(alice);
+        verify(refreshTokenRepository, never()).save(any());
     }
 
     @Test
@@ -319,6 +339,7 @@ class AuthenticationHardeningTest {
 
         RefreshToken entity = new RefreshToken(alice, tokenHash, LocalDateTime.now().plusDays(30));
         when(refreshTokenRepository.findByTokenHash(tokenHash)).thenReturn(Optional.of(entity));
+        when(refreshTokenRepository.markRevokedIfActive(entity.getId())).thenReturn(1);
 
         LoginResponse response = authController.refresh(new RefreshTokenRequest(rawToken));
 
@@ -326,6 +347,7 @@ class AuthenticationHardeningTest {
         assertNotNull(response.getToken());
         assertNotNull(response.getRefreshToken());
         assertEquals("Bearer", response.getTokenType());
+        assertEquals(alice.getId(), jwtService.parseToken(response.getToken()).userId());
     }
 
     // =========================================================================

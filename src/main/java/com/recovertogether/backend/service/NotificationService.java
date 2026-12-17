@@ -6,6 +6,8 @@ import com.recovertogether.backend.entity.Notification;
 import com.recovertogether.backend.entity.User;
 import com.recovertogether.backend.enums.NotificationType;
 import com.recovertogether.backend.repository.NotificationRepository;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -20,20 +22,38 @@ public class NotificationService
     private final PushNotificationService pushNotificationService;
     private final RealtimeEventService realtimeEventService;
     private final NotificationPreferenceService notificationPreferenceService;
+    private final AfterCommitDispatcher afterCommitDispatcher;
+
+    @Autowired
+    public NotificationService(NotificationRepository notificationRepository,
+                               PushNotificationService pushNotificationService,
+                               RealtimeEventService realtimeEventService,
+                               NotificationPreferenceService notificationPreferenceService,
+                               AfterCommitDispatcher afterCommitDispatcher)
+    {
+        this.notificationRepository = notificationRepository;
+        this.pushNotificationService = pushNotificationService;
+        this.realtimeEventService = realtimeEventService;
+        this.notificationPreferenceService = notificationPreferenceService;
+        this.afterCommitDispatcher = afterCommitDispatcher != null ? afterCommitDispatcher : AfterCommitDispatcher.direct();
+    }
 
     public NotificationService(NotificationRepository notificationRepository,
                                PushNotificationService pushNotificationService,
                                RealtimeEventService realtimeEventService,
                                NotificationPreferenceService notificationPreferenceService)
     {
-        this.notificationRepository = notificationRepository;
-        this.pushNotificationService = pushNotificationService;
-        this.realtimeEventService = realtimeEventService;
-        this.notificationPreferenceService = notificationPreferenceService;
+        this(notificationRepository, pushNotificationService, realtimeEventService,
+                notificationPreferenceService, AfterCommitDispatcher.direct());
     }
 
     private static final int MAX_LIMIT = 100;
 
+    /**
+     * Returns a bounded newest-first page of notifications at the database
+     * level, strictly ordered by monotonic ID DESC to match the exclusive
+     * {@code beforeId} cursor without timestamp-tie drift.
+     */
     public List<NotificationResponse> getNotifications(int limit, Long beforeId)
     {
         User currentUser = (User) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
@@ -43,17 +63,12 @@ public class NotificationService
         else if (limit > MAX_LIMIT)
         {limit = MAX_LIMIT;}
 
-        List<Notification> notifications;
-        if (beforeId != null)
-        {
-            notifications = notificationRepository.findByReceiverAndIdLessThanOrderByCreatedAtDesc(currentUser, beforeId);
-        }
-        else
-        {
-            notifications = notificationRepository.findByReceiverOrderByCreatedAtDesc(currentUser);
-        }
+        PageRequest page = PageRequest.of(0, limit);
+        List<Notification> notifications = beforeId != null
+                ? notificationRepository.findByReceiverAndIdLessThanOrderByIdDesc(currentUser, beforeId, page)
+                : notificationRepository.findByReceiverOrderByIdDesc(currentUser, page);
 
-        return notifications.stream().limit(limit).map(NotificationResponse::new).toList();
+        return notifications.stream().map(NotificationResponse::new).toList();
     }
 
     public List<NotificationResponse> getNotifications(int limit)
@@ -74,7 +89,7 @@ public class NotificationService
         User currentUser=(User) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
 
         Notification notification=notificationRepository.findByIdAndReceiver(notificationId, currentUser).orElseThrow(()->
-                new ResponseStatusException(HttpStatus.NOT_FOUND,"Notifications not found"));
+                new ResponseStatusException(HttpStatus.NOT_FOUND,"Notification not found"));
 
         if(!notification.isRead())
         {
@@ -96,7 +111,8 @@ public class NotificationService
         notification.setReceiver(receiver);
         notification.setType(type);
         notification.setMessage(message);
-        notificationRepository.save(notification);
+        Notification saved = notificationRepository.save(notification);
+        Notification effective = saved != null ? saved : notification;
 
         java.util.Map<String, String> data = new java.util.HashMap<>();
         if (type != null)
@@ -123,29 +139,39 @@ public class NotificationService
             // Preferences are advisory here; do not block notification creation.
         }
 
-        // Best-effort push to the receiver's registered devices; the push
-        // service swallows all failures so this never blocks the workflow.
-        try
-        {
-            if (pushAllowed)
-            {
-                pushNotificationService.push(receiver, titleFor(type), message, data);
-            }
-        }
-        catch (Exception e)
-        {
-            // Never break the caller's transaction because of push.
-        }
+        final boolean shouldPush = pushAllowed;
+        final boolean discreet = receiver != null && receiver.isDiscreetNotifications();
+        final String pushTitle = discreet ? discreetTitleFor(type) : titleFor(type);
+        final String pushBody = discreet ? discreetBodyFor(type) : message;
+        final Long receiverId = receiver == null ? null : receiver.getId();
+        final NotificationResponse ssePayload = new NotificationResponse(effective);
 
-        // Foreground live update for the mobile SSE stream.
-        try
+        // Defer external I/O (FCM HTTP + SSE) until AFTER the DB transaction
+        // commits so rolled-back transactions never emit ghost alerts and DB
+        // connections are released before network I/O begins.
+        afterCommitDispatcher.runAfterCommit(() ->
         {
-            realtimeEventService.publish(receiver.getId(), "notification", new NotificationResponse(notification));
-        }
-        catch (Exception e)
-        {
-            // Realtime delivery is best-effort as well.
-        }
+            if (shouldPush)
+            {
+                try
+                {
+                    pushNotificationService.push(receiver, pushTitle, pushBody, data);
+                }
+                catch (Exception e)
+                {
+                    // Push is best-effort.
+                }
+            }
+
+            try
+            {
+                realtimeEventService.publish(receiverId, "notification", ssePayload);
+            }
+            catch (Exception e)
+            {
+                // Realtime delivery is best-effort as well.
+            }
+        });
     }
 
     /** Mobile screen route shipped in the push payload for tap navigation. */
@@ -159,11 +185,11 @@ public class NotificationService
         {
             case NEW_MESSAGE -> "chat";
             case SOS_ALERT -> "sos";
-            case PARTNER_RELAPSE -> "partner";
+            case PARTNER_RELAPSE, PARTNER_REQUEST_RECEIVED, PARTNER_REQUEST_ACCEPTED, PARTNER_UNPAIRED -> "partner";
             case MISSED_CHECKIN -> "checkin";
             case ACHIEVEMENT_UNLOCKED, PARTNER_ACHIEVEMENT -> "achievements";
             case DAILY_CHECKIN_REMINDER -> "checkin";
-            case SUPPORT_REQUEST -> "support";
+            case SUPPORT_REQUEST, SUPPORT_ACKNOWLEDGED -> "support";
         };
     }
 
@@ -183,7 +209,25 @@ public class NotificationService
             case PARTNER_ACHIEVEMENT -> "Partner achievement";
             case DAILY_CHECKIN_REMINDER -> "Check-in reminder";
             case SUPPORT_REQUEST -> "Support request";
+            case PARTNER_REQUEST_RECEIVED -> "Partner request";
+            case PARTNER_REQUEST_ACCEPTED -> "Partner connected";
+            case PARTNER_UNPAIRED -> "Partnership update";
+            case SUPPORT_ACKNOWLEDGED -> "Support update";
         };
+    }
+
+    /** Generic lock-screen push title when discreet mode is enabled. */
+    public static String discreetTitleFor(NotificationType type)
+    {
+        return type == NotificationType.SOS_ALERT ? "Urgent update" : "RecoverTogether";
+    }
+
+    /** Generic lock-screen push body when discreet mode is enabled. */
+    public static String discreetBodyFor(NotificationType type)
+    {
+        return type == NotificationType.SOS_ALERT
+                ? "Urgent update — open the app"
+                : "You have a new update";
     }
 
     @Transactional
@@ -203,13 +247,7 @@ public class NotificationService
     {
         User currentUser=(User) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
 
-        List<Notification> notifications=notificationRepository.findByReceiverAndReadFalse(currentUser);
-
-        for(Notification notification: notifications)
-        {
-            notification.setRead(true);
-        }
-        notificationRepository.saveAll(notifications);
+        notificationRepository.markAllAsReadForReceiver(currentUser);
     }
 
     @Transactional

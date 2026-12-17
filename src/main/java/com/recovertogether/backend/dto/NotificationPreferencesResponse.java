@@ -13,6 +13,7 @@ import java.util.Map;
 public class NotificationPreferencesResponse
 {
     private boolean pushNotificationsEnabled;
+    private boolean discreetNotifications;
     private boolean quietHoursEnabled;
     private String quietHoursStart;
     private String quietHoursEnd;
@@ -28,7 +29,18 @@ public class NotificationPreferencesResponse
                                            LocalTime quietHoursEnd,
                                            Map<NotificationType, Boolean> typePreferences)
     {
+        this(pushNotificationsEnabled, false, quietHoursEnabled, quietHoursStart, quietHoursEnd, typePreferences);
+    }
+
+    public NotificationPreferencesResponse(boolean pushNotificationsEnabled,
+                                           boolean discreetNotifications,
+                                           boolean quietHoursEnabled,
+                                           LocalTime quietHoursStart,
+                                           LocalTime quietHoursEnd,
+                                           Map<NotificationType, Boolean> typePreferences)
+    {
         this.pushNotificationsEnabled = pushNotificationsEnabled;
+        this.discreetNotifications = discreetNotifications;
         this.quietHoursEnabled = quietHoursEnabled;
         this.quietHoursStart = quietHoursStart == null ? null : quietHoursStart.toString();
         this.quietHoursEnd = quietHoursEnd == null ? null : quietHoursEnd.toString();
@@ -38,6 +50,10 @@ public class NotificationPreferencesResponse
     public boolean isPushNotificationsEnabled() {return pushNotificationsEnabled;}
 
     public void setPushNotificationsEnabled(boolean pushNotificationsEnabled) {this.pushNotificationsEnabled = pushNotificationsEnabled;}
+
+    public boolean isDiscreetNotifications() {return discreetNotifications;}
+
+    public void setDiscreetNotifications(boolean discreetNotifications) {this.discreetNotifications = discreetNotifications;}
 
     public boolean isQuietHoursEnabled() {return quietHoursEnabled;}
 

@@ -325,4 +325,23 @@ class CheckInReminderTest {
         assertEquals("12:00", res.getStartTime());
         assertEquals("17:00", res.getEndTime());
     }
+
+    @Test
+    @DisplayName("13. Atomic claim guard prevents duplicate reminder dispatch across concurrent workers")
+    void testAtomicClaimPreventsDuplicateReminder() throws Exception {
+        LocalDate today = LocalDate.of(2026, 10, 28);
+        CheckInReminderSchedule schedule = new CheckInReminderSchedule(userA, today, LocalTime.of(9, 0));
+        var idField = CheckInReminderSchedule.class.getDeclaredField("id");
+        idField.setAccessible(true);
+        idField.set(schedule, 99L);
+
+        when(reminderScheduleRepository.existsByUserAndDate(userA, today)).thenReturn(true);
+        when(reminderScheduleRepository.findByUserAndDate(userA, today)).thenReturn(Optional.of(schedule));
+        when(reminderScheduleRepository.markSentIfUnsent(99L)).thenReturn(0);
+
+        reminderService.processRemindersForUser(userA, today, LocalTime.of(9, 15));
+
+        verify(reminderScheduleRepository).markSentIfUnsent(99L);
+        verifyNoInteractions(notificationService);
+    }
 }

@@ -5,12 +5,12 @@ import java.time.LocalDate;
 public class PartnerStatusResponse
 {
     private boolean partnerCheckedInToday;
-    private long daysSinceLastCheckIn;
+    private Long daysSinceLastCheckIn;
     private LocalDate lastCheckInDate;
 
     public PartnerStatusResponse(
             boolean partnerCheckedInToday,
-            long daysSinceLastCheckIn,
+            Long daysSinceLastCheckIn,
             LocalDate lastCheckInDate)
     {
         this.partnerCheckedInToday = partnerCheckedInToday;
@@ -23,7 +23,7 @@ public class PartnerStatusResponse
         return partnerCheckedInToday;
     }
 
-    public long getDaysSinceLastCheckIn()
+    public Long getDaysSinceLastCheckIn()
     {
         return daysSinceLastCheckIn;
     }

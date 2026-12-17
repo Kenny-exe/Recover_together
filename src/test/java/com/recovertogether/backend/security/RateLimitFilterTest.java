@@ -167,4 +167,16 @@ class RateLimitFilterTest {
                 () -> new RateLimitFilter(true, 0, false, MAPPER));
         assertFalse(RateLimitFilter.PROTECTED_PATHS.isEmpty());
     }
+
+    @Test
+    @DisplayName("Abuse-prone search, invite redeem, and support request routes are also throttled")
+    void throttlesSearchInviteAndSupportRoutes() throws Exception {
+        RateLimitFilter filter = new RateLimitFilter(true, 1, false, MAPPER);
+        CountingChain chain = new CountingChain();
+
+        for (String route : new String[]{"/users/search", "/partner/invite/accept", "/support/request"}) {
+            assertEquals(200, pass(filter, chain, request(route, "9.9.9.9", null)).getStatus(), route);
+            assertEquals(429, pass(filter, chain, request(route, "9.9.9.9", null)).getStatus(), route);
+        }
+    }
 }

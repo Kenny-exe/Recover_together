@@ -49,7 +49,7 @@ public class RefreshTokenService {
         return rawToken;
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = ResponseStatusException.class)
     public RotationResult rotateRefreshToken(String rawToken) {
         if (rawToken == null || rawToken.isBlank()) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Refresh token is required");
@@ -64,36 +64,44 @@ public class RefreshTokenService {
         }
 
         RefreshToken oldToken = tokenOpt.get();
+        User tokenUser = oldToken.getUser();
 
         if (oldToken.getExpiresAt().isBefore(LocalDateTime.now())) {
-            logger.warn("Refresh attempt with expired token for user {}", oldToken.getUser().getId());
+            logger.warn("Refresh attempt with expired token for user {}", tokenUser.getId());
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid or expired refresh token");
         }
 
         if (oldToken.isRevoked()) {
-            // Replay attack / token reuse detected: revoke all refresh tokens for this user
+            // Replay attack / token reuse detected: revoke all refresh tokens for this user.
+            // noRollbackFor ensures this revocation commits despite throwing 401.
             logger.warn("Revoked refresh token presented for user {}. Possible token theft! Revoking all sessions.",
-                    oldToken.getUser().getId());
-            refreshTokenRepository.revokeAllByUser(oldToken.getUser());
+                    tokenUser.getId());
+            refreshTokenRepository.revokeAllByUser(tokenUser);
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid or revoked refresh token");
         }
 
-        // Revoke the presented token
+        // Atomically consume the presented token so concurrent refreshes cannot both rotate it.
+        int updated = refreshTokenRepository.markRevokedIfActive(oldToken.getId());
+        if (updated == 0) {
+            logger.warn("Concurrent refresh token reuse detected for user {}. Revoking all sessions.",
+                    tokenUser.getId());
+            refreshTokenRepository.revokeAllByUser(tokenUser);
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid or revoked refresh token");
+        }
         oldToken.setRevoked(true);
-        refreshTokenRepository.save(oldToken);
 
         // Issue new rotated token
         String newRawToken = generateSecureRandomToken();
         String newTokenHash = hashToken(newRawToken);
 
         RefreshToken newToken = new RefreshToken(
-                oldToken.getUser(),
+                tokenUser,
                 newTokenHash,
                 LocalDateTime.now().plusDays(REFRESH_TOKEN_VALIDITY_DAYS)
         );
         refreshTokenRepository.save(newToken);
 
-        return new RotationResult(oldToken.getUser(), newRawToken);
+        return new RotationResult(tokenUser, newRawToken);
     }
 
     @Transactional

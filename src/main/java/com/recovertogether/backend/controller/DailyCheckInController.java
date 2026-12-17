@@ -25,6 +25,12 @@ public class DailyCheckInController
         return new MessageResponse("Check-in submitted successfully");
     }
 
+    @PutMapping("/today")
+    public CheckInResponse updateTodayCheckIn(@Valid @RequestBody CheckInRequest request)
+    {
+        return dailyCheckInService.updateTodayCheckIn(request);
+    }
+
     @GetMapping("/history")
     public List<CheckInResponse> getHistory(@RequestParam(defaultValue = "30") int limit)
     {

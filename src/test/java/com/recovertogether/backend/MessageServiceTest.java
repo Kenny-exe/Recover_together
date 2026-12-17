@@ -254,4 +254,34 @@ class MessageServiceTest {
         assertEquals("You can only view conversations with your partner", ex.getReason());
         verifyNoInteractions(messageRepository);
     }
+
+    @Test
+    @DisplayName("UNREAD COUNT: scopes unread messages to the active partner only")
+    void testUnreadCountScopedToActivePartner() {
+        com.recovertogether.backend.entity.PartnerRequest partnership =
+                new com.recovertogether.backend.entity.PartnerRequest();
+        partnership.setSender(alice);
+        partnership.setReceiver(bob);
+        partnership.setStatus(PartnerRequestStatus.ACCEPTED);
+
+        when(partnerRequestRepository.findFirstBySenderAndStatus(alice, PartnerRequestStatus.ACCEPTED))
+                .thenReturn(Optional.of(partnership));
+        when(messageRepository.countByReceiverAndSenderAndReadFalse(alice, bob)).thenReturn(4L);
+
+        assertEquals(4L, messageService.getUnreadCount().getUnreadCount());
+        verify(messageRepository).countByReceiverAndSenderAndReadFalse(alice, bob);
+        verify(messageRepository, never()).countByReceiverAndReadFalse(any());
+    }
+
+    @Test
+    @DisplayName("UNREAD COUNT: returns 0 when user has no active partner (no stuck ex-partner badge)")
+    void testUnreadCountZeroWhenUnpaired() {
+        when(partnerRequestRepository.findFirstBySenderAndStatus(alice, PartnerRequestStatus.ACCEPTED))
+                .thenReturn(Optional.empty());
+        when(partnerRequestRepository.findFirstByReceiverAndStatus(alice, PartnerRequestStatus.ACCEPTED))
+                .thenReturn(Optional.empty());
+
+        assertEquals(0L, messageService.getUnreadCount().getUnreadCount());
+        verifyNoInteractions(messageRepository);
+    }
 }

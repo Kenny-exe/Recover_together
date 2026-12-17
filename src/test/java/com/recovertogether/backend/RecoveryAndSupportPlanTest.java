@@ -342,9 +342,10 @@ class RecoveryAndSupportPlanTest {
         assertEquals("Support request sent to your partner", res.getMessage());
 
         verify(notificationService).createNotification(
-                userB,
-                NotificationType.SUPPORT_REQUEST,
-                "Your partner may need some support right now."
+                eq(userB),
+                eq(NotificationType.SUPPORT_REQUEST),
+                eq("Your partner may need some support right now."),
+                anyMap()
         );
         verify(supportRequestRepository).save(any(SupportRequest.class));
     }

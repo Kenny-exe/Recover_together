@@ -78,6 +78,28 @@ public class DeviceService
         userDeviceRepository.saveAll(devices);
     }
 
+    /**
+     * Deactivates a single device by its FCM token if owned by the caller
+     * (used during single-device logout so other logged-in devices keep push).
+     */
+    @Transactional
+    public void deactivateDeviceByToken(User currentUser, String rawToken)
+    {
+        if (rawToken == null || rawToken.isBlank() || currentUser == null)
+        {
+            return;
+        }
+        userDeviceRepository.findByToken(rawToken.trim()).ifPresent(device ->
+        {
+            if (device.getUser() != null && device.getUser().getId().equals(currentUser.getId()) && device.isActive())
+            {
+                device.setActive(false);
+                device.setUpdatedAt(java.time.LocalDateTime.now());
+                userDeviceRepository.save(device);
+            }
+        });
+    }
+
     public Optional<UserDevice> findByToken(String token)
     {
         return userDeviceRepository.findByToken(token);

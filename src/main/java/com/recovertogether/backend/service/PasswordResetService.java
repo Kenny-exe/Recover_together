@@ -7,6 +7,7 @@ import com.recovertogether.backend.repository.PasswordResetTokenRepository;
 import com.recovertogether.backend.repository.UserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -44,7 +45,29 @@ public class PasswordResetService {
     private final RefreshTokenService refreshTokenService;
     private final AuditLogService auditLogService;
     private final MailService mailService;
+    private final DeviceService deviceService;
+    private final AfterCommitDispatcher afterCommitDispatcher;
     private final SecureRandom secureRandom = new SecureRandom();
+
+    @Autowired
+    public PasswordResetService(
+            PasswordResetTokenRepository passwordResetTokenRepository,
+            UserRepository userRepository,
+            PasswordEncoder passwordEncoder,
+            RefreshTokenService refreshTokenService,
+            AuditLogService auditLogService,
+            MailService mailService,
+            DeviceService deviceService,
+            AfterCommitDispatcher afterCommitDispatcher) {
+        this.passwordResetTokenRepository = passwordResetTokenRepository;
+        this.userRepository = userRepository;
+        this.passwordEncoder = passwordEncoder;
+        this.refreshTokenService = refreshTokenService;
+        this.auditLogService = auditLogService;
+        this.mailService = mailService;
+        this.deviceService = deviceService;
+        this.afterCommitDispatcher = afterCommitDispatcher != null ? afterCommitDispatcher : AfterCommitDispatcher.direct();
+    }
 
     public PasswordResetService(
             PasswordResetTokenRepository passwordResetTokenRepository,
@@ -53,12 +76,8 @@ public class PasswordResetService {
             RefreshTokenService refreshTokenService,
             AuditLogService auditLogService,
             MailService mailService) {
-        this.passwordResetTokenRepository = passwordResetTokenRepository;
-        this.userRepository = userRepository;
-        this.passwordEncoder = passwordEncoder;
-        this.refreshTokenService = refreshTokenService;
-        this.auditLogService = auditLogService;
-        this.mailService = mailService;
+        this(passwordResetTokenRepository, userRepository, passwordEncoder,
+                refreshTokenService, auditLogService, mailService, null, AfterCommitDispatcher.direct());
     }
 
     @Transactional
@@ -104,9 +123,9 @@ public class PasswordResetService {
 
         passwordResetTokenRepository.save(token);
 
-        // Best-effort: the mail service swallows delivery failures. The token
-        // is already stored, so the user can request another code.
-        mailService.sendPasswordResetCode(user, rawToken, TOKEN_VALIDITY);
+        // Best-effort post-commit dispatch so SMTP I/O runs after the DB
+        // transaction commits and never holds a DB connection open.
+        afterCommitDispatcher.runAfterCommit(() -> mailService.sendPasswordResetCode(user, rawToken, TOKEN_VALIDITY));
     }
 
     @Transactional
@@ -141,9 +160,13 @@ public class PasswordResetService {
         user.setLockoutUntil(null);
         userRepository.save(user);
 
-        // A password reset is a security event: end every existing session.
+        // A password reset is a security event: end every existing session
+        // and deactivate registered push devices until the user logs back in.
         refreshTokenService.revokeAllForUser(user);
         passwordResetTokenRepository.invalidateAllForUser(user);
+        if (deviceService != null) {
+            deviceService.deactivateAll(user);
+        }
 
         auditLogService.log(AuditAction.PASSWORD_RESET, user.getId(), user.getEmail(), null);
     }

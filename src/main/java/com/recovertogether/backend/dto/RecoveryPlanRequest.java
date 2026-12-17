@@ -1,17 +1,24 @@
 package com.recovertogether.backend.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import java.util.ArrayList;
 import java.util.List;
 
 public class RecoveryPlanRequest {
 
     @NotBlank(message = "Recovery goal is required")
+    @Size(max = 500, message = "Recovery goal must be at most 500 characters")
     private String goal;
 
-    private List<String> copingStrategies = new ArrayList<>();
-    private List<String> triggers = new ArrayList<>();
-    private List<String> contacts = new ArrayList<>();
+    @Size(max = 50, message = "Coping strategies list must contain at most 50 items")
+    private List<@Size(max = 255, message = "Each coping strategy must be at most 255 characters") String> copingStrategies = new ArrayList<>();
+
+    @Size(max = 50, message = "Triggers list must contain at most 50 items")
+    private List<@Size(max = 255, message = "Each trigger must be at most 255 characters") String> triggers = new ArrayList<>();
+
+    @Size(max = 50, message = "Contacts list must contain at most 50 items")
+    private List<@Size(max = 255, message = "Each contact must be at most 255 characters") String> contacts = new ArrayList<>();
 
     public RecoveryPlanRequest() {
     }

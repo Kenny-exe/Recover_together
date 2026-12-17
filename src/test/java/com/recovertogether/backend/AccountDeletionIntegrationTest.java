@@ -4,6 +4,7 @@ import com.recovertogether.backend.entity.Achievement;
 import com.recovertogether.backend.entity.DailyCheckIn;
 import com.recovertogether.backend.entity.Message;
 import com.recovertogether.backend.entity.Notification;
+import com.recovertogether.backend.entity.PartnerInviteCode;
 import com.recovertogether.backend.entity.PartnerRequest;
 import com.recovertogether.backend.entity.RecoveryPlan;
 import com.recovertogether.backend.entity.RefreshToken;
@@ -20,6 +21,7 @@ import com.recovertogether.backend.repository.AchievementRepository;
 import com.recovertogether.backend.repository.DailyCheckInRepository;
 import com.recovertogether.backend.repository.MessageRepository;
 import com.recovertogether.backend.repository.NotificationRepository;
+import com.recovertogether.backend.repository.PartnerInviteCodeRepository;
 import com.recovertogether.backend.repository.PartnerRequestRepository;
 import com.recovertogether.backend.repository.RecoveryPlanRepository;
 import com.recovertogether.backend.repository.RefreshTokenRepository;
@@ -90,6 +92,9 @@ class AccountDeletionIntegrationTest {
 
     @Autowired
     private PartnerRequestRepository partnerRequestRepository;
+
+    @Autowired
+    private PartnerInviteCodeRepository partnerInviteCodeRepository;
 
     @Autowired
     private MessageRepository messageRepository;
@@ -180,6 +185,9 @@ class AccountDeletionIntegrationTest {
         partnerRequest.setStatus(PartnerRequestStatus.ACCEPTED);
         partnerRequestRepository.save(partnerRequest);
 
+        partnerInviteCodeRepository.save(new PartnerInviteCode(
+                user, "DEL" + suffix.substring(Math.max(0, suffix.length() - 8)), LocalDateTime.now().plusHours(24)));
+
         RecoveryPlan recoveryPlan = new RecoveryPlan(
                 user, "Stay sober", List.of("Go for a walk"), List.of("Stress"), List.of("Sponsor"));
         recoveryPlanId = recoveryPlanRepository.save(recoveryPlan).getId();
@@ -229,6 +237,7 @@ class AccountDeletionIntegrationTest {
                 userId, partnerId, userId, partnerId);
         jdbcTemplate.update("DELETE FROM partner_requests WHERE sender_id IN (?, ?) OR receiver_id IN (?, ?)",
                 userId, partnerId, userId, partnerId);
+        jdbcTemplate.update("DELETE FROM partner_invite_codes WHERE creator_id IN (?, ?)", userId, partnerId);
         jdbcTemplate.update("DELETE FROM notifications WHERE receiver_id IN (?, ?)", userId, partnerId);
         jdbcTemplate.update("DELETE FROM daily_checkins WHERE user_id IN (?, ?)", userId, partnerId);
         jdbcTemplate.update("DELETE FROM achievements WHERE user_id IN (?, ?)", userId, partnerId);
@@ -263,6 +272,9 @@ class AccountDeletionIntegrationTest {
         assertEquals(0, count(
                 "SELECT COUNT(*) FROM partner_requests WHERE sender_id = ? OR receiver_id = ?",
                 userId, userId), "partner requests must be cascade-deleted");
+        assertEquals(0, count(
+                "SELECT COUNT(*) FROM partner_invite_codes WHERE creator_id = ?",
+                userId), "partner invite codes must be cascade-deleted");
         assertEquals(0, count(
                 "SELECT COUNT(*) FROM messages WHERE sender_id = ? OR receiver_id = ?",
                 userId, userId), "sent and received messages must be cascade-deleted");

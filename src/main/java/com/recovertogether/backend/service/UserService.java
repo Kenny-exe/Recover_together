@@ -7,6 +7,7 @@ import com.recovertogether.backend.repository.UserRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
@@ -22,22 +23,32 @@ public class UserService {
     private final PasswordEncoder passwordEncoder;
     private final AuditLogService auditLogService;
     private final RefreshTokenService refreshTokenService;
+    private final DeviceService deviceService;
 
     @org.springframework.beans.factory.annotation.Autowired
     public UserService(UserRepository userRepository,
                        PasswordEncoder passwordEncoder,
                        AuditLogService auditLogService,
-                       RefreshTokenService refreshTokenService) {
+                       RefreshTokenService refreshTokenService,
+                       DeviceService deviceService) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.auditLogService = auditLogService;
         this.refreshTokenService = refreshTokenService;
+        this.deviceService = deviceService;
+    }
+
+    public UserService(UserRepository userRepository,
+                       PasswordEncoder passwordEncoder,
+                       AuditLogService auditLogService,
+                       RefreshTokenService refreshTokenService) {
+        this(userRepository, passwordEncoder, auditLogService, refreshTokenService, null);
     }
 
     public UserService(UserRepository userRepository,
                        PasswordEncoder passwordEncoder,
                        AuditLogService auditLogService) {
-        this(userRepository, passwordEncoder, auditLogService, null);
+        this(userRepository, passwordEncoder, auditLogService, null, null);
     }
 
     public User register(RegisterRequest request) {
@@ -80,6 +91,7 @@ public class UserService {
         return "Login Successful";
     }
 
+    @Transactional(noRollbackFor = ResponseStatusException.class)
     public User authenticate(String email, String password) {
         String normalizedEmail = email == null ? null : email.trim().toLowerCase(java.util.Locale.ROOT);
         Optional<User> userOpt = normalizedEmail == null || normalizedEmail.isBlank()
@@ -135,6 +147,7 @@ public class UserService {
         return user;
     }
 
+    @Transactional
     public void changePassword(User currentUser, String currentPassword, String newPassword) {
         if (!passwordEncoder.matches(currentPassword, currentUser.getPassword())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Current password does not match");
@@ -155,6 +168,9 @@ public class UserService {
         if (refreshTokenService != null) {
             refreshTokenService.revokeAllForUser(currentUser);
         }
+        if (deviceService != null) {
+            deviceService.deactivateAll(currentUser);
+        }
 
         auditLogService.log(AuditAction.PASSWORD_CHANGED, currentUser.getId(), currentUser.getEmail(), null);
     }
@@ -167,6 +183,7 @@ public class UserService {
      * deletion at all. Every denial is audited as
      * {@link AuditAction#ACCOUNT_DELETION_DENIED}.
      */
+    @Transactional(noRollbackFor = ResponseStatusException.class)
     public void verifyPasswordForAccountDeletion(User currentUser, String password) {
         LocalDateTime now = LocalDateTime.now();
 
@@ -202,6 +219,56 @@ public class UserService {
         }
 
         // Successful re-authentication clears any stale failure state.
+        if (currentUser.getFailedLoginAttempts() != 0 || lockoutExpired) {
+            currentUser.setFailedLoginAttempts(0);
+            currentUser.setLockoutUntil(null);
+            userRepository.save(currentUser);
+        }
+    }
+
+    /**
+     * Re-authenticates the caller before changing their login email.
+     * Shares the login lockout counters so a stolen access token cannot
+     * brute-force the password or hijack the account via an email swap.
+     */
+    @Transactional(noRollbackFor = ResponseStatusException.class)
+    public void verifyPasswordForEmailChange(User currentUser, String currentPassword) {
+        if (currentPassword == null || currentPassword.isBlank()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Current password is required to change email");
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+
+        if (currentUser.getLockoutUntil() != null && currentUser.getLockoutUntil().isAfter(now)) {
+            throw new ResponseStatusException(
+                    HttpStatus.TOO_MANY_REQUESTS,
+                    "Too many failed attempts. Try again later.");
+        }
+
+        boolean lockoutExpired = currentUser.getLockoutUntil() != null;
+        if (lockoutExpired) {
+            currentUser.setLockoutUntil(null);
+            currentUser.setFailedLoginAttempts(0);
+        }
+
+        if (!passwordEncoder.matches(currentPassword, currentUser.getPassword())) {
+            int attempts = currentUser.getFailedLoginAttempts() + 1;
+            currentUser.setFailedLoginAttempts(attempts);
+
+            if (attempts >= MAX_FAILED_ATTEMPTS) {
+                currentUser.setLockoutUntil(now.plusMinutes(LOCKOUT_MINUTES));
+                userRepository.save(currentUser);
+                auditLogService.log(AuditAction.ACCOUNT_LOCKED, currentUser.getId(), currentUser.getEmail(),
+                        "Account locked after " + attempts + " failed attempts");
+            } else {
+                userRepository.save(currentUser);
+            }
+
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Current password does not match");
+        }
+
         if (currentUser.getFailedLoginAttempts() != 0 || lockoutExpired) {
             currentUser.setFailedLoginAttempts(0);
             currentUser.setLockoutUntil(null);

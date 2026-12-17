@@ -23,7 +23,8 @@ RUN ./mvnw -B -q package -DskipTests
 FROM eclipse-temurin:21-jre AS runtime
 RUN useradd --system --no-create-home --uid 1001 appuser
 WORKDIR /app
+ENV TZ=UTC
 COPY --from=build /workspace/target/backend-0.0.1-SNAPSHOT.jar app.jar
 USER appuser
 EXPOSE 8080
-ENTRYPOINT ["java", "-jar", "app.jar"]
+ENTRYPOINT ["java", "-Duser.timezone=UTC", "-jar", "app.jar"]

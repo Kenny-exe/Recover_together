@@ -34,9 +34,9 @@ Tests are `@SpringBootTest` and boot the real context — they are **not** isola
 - `spring.jpa.hibernate.ddl-auto=validate` — Hibernate validates entity mappings against the database schema at startup without performing automatic DDL changes.
 - The PostgreSQL database must be reachable for migrations and schema validation.
 - Entity changes require a new migration (current head:
-  `V9__add_message_conversation_indexes.sql`); enum-typed columns carry
+  `V12__p2_sobriety_start_and_pagination_indexes.sql`); enum-typed columns carry
   CHECK constraints that must be kept in sync with their `enums/` values (see
-  V2/V3 for the pattern).
+  V2/V3/V11 for the pattern).
 - Databases created by Hibernate before Flyway was enabled were baselined at
   V1, so V1's `ON DELETE CASCADE` / `SET NULL` policies were missing on their
   generated foreign keys. V4 drops those constraints dynamically by table and
@@ -47,15 +47,17 @@ Tests are `@SpringBootTest` and boot the real context — they are **not** isola
 ## Privacy invariants (mobile)
 
 - Registration binds only `RegisterRequest` (name/email/password/timezone);
-  profile updates bind only `UpdateProfileRequest` (name/email/timezone) —
-  user/entity fields such as lockout or token-invalidation state are never
-  client-bindable.
+  profile updates bind only `UpdateProfileRequest` (name/email/timezone/optional
+  `currentPassword` required when changing email/optional `sobrietyStartDate`
+  and `clearSobrietyStartDate`) — user/entity fields such as lockout or
+  token-invalidation state are never client-bindable.
 - `UserResponse` and `DeviceResponse` never expose secrets (password hashes,
   security fields, raw push tokens — devices expose a masked preview only).
 - Partner check-in views use `PartnerCheckInResponse` (id/date/status/created),
   stripping the private note.
 - User discovery is exact-email search only (`GET /users/search?email=`); there
-  is no directory dump endpoint.
+  is no directory dump endpoint and `GET /users/{id}` is restricted to the
+  caller's own ID (403 otherwise).
 - Account deletion is self-service: `DELETE /users/me` (or `DELETE /users/{id}`
   on own id). Both require a JSON body with the caller's current `password`
   (`DeleteAccountRequest`); deletion is irreversible, so a valid access token
@@ -67,25 +69,35 @@ Tests are `@SpringBootTest` and boot the real context — they are **not** isola
 
 ## Auth
 
-- JWT (JJWT 0.12.5) with `/auth/login` issuing tokens and `/users/register` for signup.
-- `/auth/login` and `/users/register` are intended to be public endpoints.
+- JWT (JJWT 0.12.5) with `/auth/login` issuing tokens keyed by immutable
+  `userId` (`uid` claim + numeric `sub`; legacy email-subject tokens still
+  resolve cleanly during rollout) and `/users/register` for signup.
+- `/auth/login`, `/auth/refresh`, `/auth/forgot-password`,
+  `/auth/reset-password`, `/users/register`, and `/health` are public endpoints
+  and bypass `JwtAuthenticationFilter` even if a stale Bearer header is sent.
 - Authentication and endpoint authorization are enforced by Spring Security
   according to `SecurityConfig`.
-- `JwtAuthenticationFilter` extracts and validates Bearer tokens when a request
-  provides an Authorization header.
+- `JwtAuthenticationFilter` parses Bearer tokens in a single pass, writes the
+  standard `{timestamp,status,message}` error envelope on 401, and updates
+  `lastSeen` with a targeted atomic `UPDATE` (never full-entity `save()`).
 - Passwords are BCrypt-encoded (`PasswordEncoder` bean in `SecurityConfig`).
 - Login is protected by account lockout (5 failed attempts → 15 min lock).
 - Emails are normalized (trim + lowercase) on registration, login, and password
   reset, so casing or padding never blocks an otherwise valid login.
-- `/auth/refresh` rotates refresh tokens; `/auth/logout` revokes the presented
-  refresh token. Password change invalidates prior tokens and revokes refresh
-  tokens of the user.
+- `/auth/refresh` atomically rotates refresh tokens (`markRevokedIfActive`) and
+  commits full session revocation on replay (`noRollbackFor`); `/auth/logout`
+  revokes the presented refresh token and, when `deviceToken` is supplied,
+  deactivates that push device binding. Password change and password reset
+  invalidate prior access tokens, revoke all refresh tokens, and deactivate all
+  registered push devices (`DeviceService.deactivateAll`).
 
 ## Production hardening
 
-- IP rate limiting: `RateLimitFilter` throttles the public auth endpoints
-  (`/auth/login`, `/auth/refresh`, `/auth/forgot-password`, `/auth/reset-password`,
-  `/users/register`) per client IP + path in a fixed 60-second window. Defaults:
+- IP rate limiting: `RateLimitFilter` throttles the public auth endpoints and
+  high-value abuse surfaces (`/auth/login`, `/auth/refresh`,
+  `/auth/forgot-password`, `/auth/reset-password`, `/users/register`,
+  `/users/search`, `/partner/invite/accept`, `/support/request`) per client
+  IP + path in a fixed 60-second window. Defaults:
   enabled, 30 requests/minute (`RATE_LIMIT_ENABLED`, `RATE_LIMIT_PER_MINUTE`);
   over the limit returns 429 with the standard `{timestamp,status,message}` body
   plus a `Retry-After` header, before any auth work runs. The filter is declared
@@ -121,17 +133,18 @@ Tests are `@SpringBootTest` and boot the real context — they are **not** isola
 
 - Multi-stage `Dockerfile`: Maven/Temurin-21 build stage
   (`./mvnw -B -q package -DskipTests`, dependency cache primed first) →
-  slim `eclipse-temurin:21-jre` runtime as non-root `appuser`, `EXPOSE 8080`,
-  `java -jar app.jar`. The fat jar is plain on purpose (no layered
-  extraction); optimize image layers only if profiling demands it.
+  slim `eclipse-temurin:21-jre` runtime as non-root `appuser`, pinned to UTC
+  (`ENV TZ=UTC` and `-Duser.timezone=UTC`), `EXPOSE 8080`,
+  `java -Duser.timezone=UTC -jar app.jar`. The fat jar is plain on purpose (no
+  layered extraction); optimize image layers only if profiling demands it.
 - `.dockerignore` keeps `target/`, git, and IDE files out of the image context.
 - CI (`.github/workflows/ci.yml`) runs `./mvnw clean test` against a
   postgres:18 service with the same credentials dev uses; the test-backed
   properties file carries the JWT secret and disables rate limiting, so CI
   needs no secrets of its own.
 - `docker-compose.yml` runs a local prod-like stack: PostgreSQL 18
-  (`db`, host-remapped to 5433 only for tooling) and the backend
-  (`SPRING_PROFILES_ACTIVE=prod`) with `depends_on: db healthy` so the
+  (`db`, `TZ: UTC`, host-remapped to 5433 only for tooling) and the backend
+  (`SPRING_PROFILES_ACTIVE=prod`, `TZ: UTC`) with `depends_on: db healthy` so the
   Spring Boot startup race never sees a non-ready database. Compose `:?`
   enforces `JWT_SECRET`; defaults mirror local dev credentials for dev only.
   Never commit a real secret — provide overrides via the shell
@@ -174,12 +187,14 @@ Tests are `@SpringBootTest` and boot the real context — they are **not** isola
   an atomic update. Only the most recently issued code is valid.
 - A successful reset updates the password, clears failed-attempt/lockout state,
   invalidates access tokens (`tokensInvalidatedBefore`), revokes all refresh
-  tokens, and writes a `PASSWORD_RESET` audit entry.
+  tokens, deactivates all registered push devices, and writes a `PASSWORD_RESET`
+  audit entry.
 - `MailService`/`SmtpMailService`: SMTP is used when `spring.mail.host` is set;
   otherwise delivery is a log-only no-op. Configure `app.mail.from`
   (`MAIL_FROM`) and optionally `app.mail.log-reset-codes=true`
   (`MAIL_LOG_RESET_CODES`) for local testing only — never in production.
-  Mail failures are swallowed so they cannot break the reset workflow.
+  Dispatch runs through `AfterCommitDispatcher` after the reset token commits,
+  and mail failures are swallowed so they cannot break the reset workflow.
 
 ## Mobile push notifications
 
@@ -190,8 +205,17 @@ Tests are `@SpringBootTest` and boot the real context — they are **not** isola
   user delete). A token registered by a new owner replaces the old binding
   (app reinstall handoff).
 - `NotificationService.createNotification` fans out through
-  `PushNotificationService` (`FcmPushService`, Firebase Admin SDK) — pushes are
+  `PushNotificationService` (`FcmPushService`, Firebase Admin SDK) and
+  `RealtimeEventService` via `AfterCommitDispatcher` (deferring external I/O
+  until after the surrounding DB transaction commits, and offloading onto the
+  bounded `sideEffectTaskExecutor` when `app.async-dispatch.enabled=true` /
+  `ASYNC_DISPATCH_ENABLED`; disabled in tests for determinism) — pushes are
   best-effort and never break the calling workflow.
+- Notification inbox queries (`GET /notifications?limit=&beforeId=`) use
+  DB-level cursor pagination (`id DESC`, backed by V12's
+  `idx_notifications_receiver_id_desc` and partial unread index
+  `idx_notifications_receiver_unread`), and `PUT /notifications/read-all` issues
+  a single bulk update (`markAllAsReadForReceiver`).
 - Push is disabled (log-only no-op) unless `fcm.credentials-path` points to a
   Firebase service-account JSON. It must stay a non-secret path — never commit
   the service-account file.
@@ -201,8 +225,10 @@ Tests are `@SpringBootTest` and boot the real context — they are **not** isola
   `screen` (`NotificationService.screenFor`), and context such as `partnerId`
   for `NEW_MESSAGE`. Android channel `recovertogether_default`, APNS sound on.
 - Delivery preferences live at `GET`/`PUT /notifications/preferences`
-  (`NotificationPreferenceController`): a global push switch, optional quiet
-  hours (`HH:mm`, evaluated on the user's local clock), and per-type push
+  (`NotificationPreferenceController`): a global push switch, optional discreet
+  lock-screen push mode (`discreetNotifications`, masking sensitive FCM copy
+  while keeping full in-app notifications and deep-link data intact), optional
+  quiet hours (`HH:mm`, evaluated on the user's local clock), and per-type push
   toggles. A missing `notification_preferences` row means enabled, so new
   types default on. Updates are patch-style (null keeps the current value,
   blank quiet-hours time clears it); enabling quiet hours requires both times
@@ -256,32 +282,44 @@ Tests are `@SpringBootTest` and boot the real context — they are **not** isola
 - `UserTimeZone` is the single source of truth: reads fall back to UTC for
   missing or invalid stored values so schedulers never crash; writes use
   `normalize`/`normalizeOrDefault`.
-- Check-ins, streaks, weekly reports, partner `checkedInToday`/`daysSince`, and
-  reminder windows all use the relevant user's local day. A check-in belongs
-  to the local date at submission time. Partner status is measured on the
-  partner's clock, not the viewer's.
-- Notification timestamps remain server-local; the missed-check-in duplicate
-  guard converts the user's local day start into server time.
+- Check-ins, streaks, `cleanDays`, weekly reports, partner
+  `checkedInToday`/`daysSince`, and reminder windows all use the relevant user's
+  local day. A check-in belongs to the local date at submission time. Partner
+  status is measured on the partner's clock, not the viewer's.
+- Clean-day tracking (`cleanDays`) is computed separately from consecutive
+  check-in streaks (`currentStreak`) using optional `users.sobriety_start_date`
+  and the user's most recent `RELAPSE` date (or first non-relapse check-in when
+  `sobrietyStartDate` is unset), so missing a check-in day does not erase clean
+  days. `GET /checkin/weekly-report` also returns per-status counts
+  (`strugglingDays`, `strongUrgeDays`, `needSupportDays`, `statusBreakdown`) and
+  `cleanDays`. Check-in history endpoints page at the DB level (`Pageable`,
+  backed by V12's `idx_daily_checkins_user_date_desc`).
+- Notification timestamps remain server-local (containers are pinned to `UTC`);
+  the missed-check-in duplicate guard converts the user's local day start into
+  server time.
 
 ## Scheduling
 
 - `BackendApplication` is annotated with `@EnableScheduling`.
 - `MissedCheckInScheduler.checkMissedCheckIns()` runs every 15 minutes server
   time. It converts the instant into each user's timezone and only evaluates
-  users whose local hour is 21 (covers :00/:15/:30/:45 offsets).
+  users whose local hour is 22 (strictly after `EVENING`/`ANYTIME` reminder
+  windows close at 22:00; covers :00/:15/:30/:45 offsets).
 - It evaluates accepted partner relationships in both directions and creates
   missed-check-in notifications when a user has not checked in on their local
-  day. Duplicate protection is per user-local day via notification
-  `createdAt`, so repeated runs cannot re-alert and a new day is never
-  suppressed by an old alert.
+  day. Duplicate protection is per user-local day via `(receiver, type,
+  createdAt)`, so repeated runs or display-name changes cannot re-alert and a
+  new day is never suppressed by an old alert.
 - `RandomCheckInReminderScheduler.runReminderCheck()` also runs every 15
   minutes around the clock; `CheckInReminderService.processReminders()`
   generates/evaluates each user's reminder in their own local time and
   `ReminderWindow` (MORNING/AFTERNOON/EVENING/ANYTIME). One schedule per user
-  per local date (`uk_reminder_schedule_user_date`); changing the window after
-  today's reminder was sent takes effect on a future day.
+  per local date (`uk_reminder_schedule_user_date`); an atomic
+  `markSentIfUnsent(id)` update claims the row before sending so concurrent
+  ticks cannot double-dispatch. Changing the window after today's reminder was
+  sent takes effect on a future day.
 - Scheduler behavior is verified with fixed `ZonedDateTime`/local times in
-  tests, including both relationship directions, per-user zones, 21:00 gating,
+  tests, including both relationship directions, per-user zones, 22:00 gating,
   and per-local-day duplicate cutoffs.
 
 ## Code layout
@@ -291,16 +329,17 @@ Tests are `@SpringBootTest` and boot the real context — they are **not** isola
   `PartnerRequest`, `PartnerCheckIn`, `Notification`, `Message`, `Achievement`,
   `CheckInReminderService`, `RandomCheckInReminderScheduler`,
   `MissedCheckInScheduler`, `Dashboard`, `Support`, `Device`, `UserTimeZone`,
-  `RealtimeEventService` (SSE), `PushNotificationService`/`FcmPushService`,
-  `NotificationPreferenceService`, `PasswordResetService`,
-  `MailService`/`SmtpMailService`.
+  `AfterCommitDispatcher`, `RealtimeEventService` (SSE),
+  `PushNotificationService`/`FcmPushService`, `NotificationPreferenceService`,
+  `PasswordResetService`, `MailService`/`SmtpMailService`.
 - `repository/` — Spring Data JPA repositories.
 - `entity/` — JPA entities (source of truth for the schema).
 - `dto/` — request/response DTOs.
 - `security/` — `JwtAuthenticationFilter`, `RateLimitFilter`.
-- `config/` — `SecurityConfig`; `exception/` — `GlobalExceptionHandler`;
-  `enums/` — domain enums.
+- `config/` — `SecurityConfig`, `AsyncConfig`; `exception/` —
+  `GlobalExceptionHandler`; `enums/` — domain enums.
 
 ## Notes
 
-- `.gitignore` ignores `target/` and `HELP.md` (Spring Boot's template).
+- `.gitignore` ignores `target/`, `HELP.md` (Spring Boot's template), and local
+  debug artifacts (`*.log`, `logcat_*.txt`, `e2e_*.png`).

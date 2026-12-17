@@ -3,6 +3,7 @@ package com.recovertogether.backend.repository;
 import com.recovertogether.backend.entity.DailyCheckIn;
 import com.recovertogether.backend.entity.User;
 import com.recovertogether.backend.enums.CheckInStatus;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import java.time.LocalDate;
 import java.util.List;
@@ -12,6 +13,7 @@ public interface DailyCheckInRepository extends JpaRepository<DailyCheckIn,Long>
 {
     List<DailyCheckIn> findByUser(User user);
     List<DailyCheckIn> findByUserOrderByDateDesc(User user);
+    List<DailyCheckIn> findByUserOrderByDateDesc(User user, Pageable pageable);
     Optional<DailyCheckIn> findByUserAndDate(User user, LocalDate date);
     Optional<DailyCheckIn> findTopByUserOrderByDateDesc(User user);
     List<DailyCheckIn> findByUserOrderByDateAsc(User user);

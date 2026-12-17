@@ -224,9 +224,9 @@ class AuditLogTest {
         when(userRepository.findById(1L)).thenReturn(Optional.of(alice));
         when(passwordEncoder.matches("Password123!", "encoded_secret")).thenReturn(true);
 
-        String result = userController.deleteUser(1L, new DeleteAccountRequest("Password123!"));
+        var result = userController.deleteUser(1L, new DeleteAccountRequest("Password123!"));
 
-        assertEquals("User deleted successfully", result);
+        assertEquals("User deleted successfully", result.get("message"));
         verify(userRepository).delete(alice);
 
         ArgumentCaptor<AuditLog> captor = ArgumentCaptor.forClass(AuditLog.class);
@@ -384,14 +384,15 @@ class AuditLogTest {
     @Test
     @DisplayName("11. SOS alert creates SOS_TRIGGERED audit log")
     void testSOSTriggeredAudit() {
-        when(partnerRequestService.getPartner(alice)).thenReturn(bob);
+        when(partnerRequestService.findPartnerUser(alice)).thenReturn(Optional.of(bob));
         when(messageRepository.existsBySenderAndSosAlertTrueAndCreatedAtAfter(eq(alice), any(LocalDateTime.class)))
                 .thenReturn(false);
 
         supportService.sendSOS();
 
         verify(messageRepository).save(any(Message.class));
-        verify(notificationService).createNotification(bob, NotificationType.SOS_ALERT, "Alice NEEDS SUPPORT IMMEDIATELY");
+        verify(notificationService).createNotification(
+                eq(bob), eq(NotificationType.SOS_ALERT), eq("Alice NEEDS SUPPORT IMMEDIATELY"), anyMap());
 
         ArgumentCaptor<AuditLog> captor = ArgumentCaptor.forClass(AuditLog.class);
         verify(auditLogRepository).save(captor.capture());
@@ -422,7 +423,7 @@ class AuditLogTest {
     @Test
     @DisplayName("13. Resilience: If AuditLogRepository.save() fails, sendSOS STILL succeeds")
     void testAuditFailureDoesNotBreakSOS() {
-        when(partnerRequestService.getPartner(alice)).thenReturn(bob);
+        when(partnerRequestService.findPartnerUser(alice)).thenReturn(Optional.of(bob));
         when(messageRepository.existsBySenderAndSosAlertTrueAndCreatedAtAfter(eq(alice), any(LocalDateTime.class)))
                 .thenReturn(false);
         doThrow(new RuntimeException("Database error on audit log"))
@@ -431,7 +432,8 @@ class AuditLogTest {
         assertDoesNotThrow(() -> supportService.sendSOS());
 
         verify(messageRepository).save(any(Message.class));
-        verify(notificationService).createNotification(bob, NotificationType.SOS_ALERT, "Alice NEEDS SUPPORT IMMEDIATELY");
+        verify(notificationService).createNotification(
+                eq(bob), eq(NotificationType.SOS_ALERT), eq("Alice NEEDS SUPPORT IMMEDIATELY"), anyMap());
     }
 
     @Test
@@ -445,9 +447,10 @@ class AuditLogTest {
 
         assertTrue(response.isPartnerNotified());
         verify(notificationService).createNotification(
-                bob,
-                NotificationType.SUPPORT_REQUEST,
-                "Your partner may need some support right now."
+                eq(bob),
+                eq(NotificationType.SUPPORT_REQUEST),
+                eq("Your partner may need some support right now."),
+                anyMap()
         );
     }
 }

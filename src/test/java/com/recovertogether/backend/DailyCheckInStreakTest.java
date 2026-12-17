@@ -181,4 +181,65 @@ class DailyCheckInStreakTest {
         assertEquals(0, streak.getCurrentStreak(), "Relapse today must reset current streak to 0");
         assertEquals(2, streak.getBestStreak(), "Best streak before relapse was 2");
     }
+
+    @Test
+    @DisplayName("Westward timezone shift leaving latest check-in at today+1 preserves active streak")
+    void testWestwardTimezoneShiftPreservesStreak() {
+        List<DailyCheckIn> checkIns = List.of(
+                createCheckIn(LocalDate.now().minusDays(1), CheckInStatus.SUCCESS),
+                createCheckIn(LocalDate.now(), CheckInStatus.SUCCESS),
+                createCheckIn(LocalDate.now().plusDays(1), CheckInStatus.SUCCESS)
+        );
+        when(dailyCheckInRepository.findByUserOrderByDateAsc(testUser)).thenReturn(checkIns);
+
+        StreakResponse streak = dailyCheckInService.calculateStreak(testUser);
+
+        assertEquals(3, streak.getCurrentStreak());
+        assertEquals(3, streak.getBestStreak());
+    }
+
+    @Test
+    @DisplayName("getHistory rejects non-positive limits with 400 Bad Request")
+    void testGetHistoryRejectsInvalidLimit() {
+        org.springframework.web.server.ResponseStatusException zeroEx =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        org.springframework.web.server.ResponseStatusException.class,
+                        () -> dailyCheckInService.getHistory(0));
+        org.springframework.web.server.ResponseStatusException negEx =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        org.springframework.web.server.ResponseStatusException.class,
+                        () -> dailyCheckInService.getHistory(-5));
+
+        assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, zeroEx.getStatusCode());
+        assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, negEx.getStatusCode());
+    }
+
+    @Test
+    @DisplayName("cleanDays reflects sobrietyStartDate even before first check-in and survives missed app taps")
+    void testCleanDaysSeparatedFromCheckInStreak() {
+        testUser.setSobrietyStartDate(LocalDate.now().minusDays(45));
+        when(dailyCheckInRepository.findByUserOrderByDateAsc(testUser)).thenReturn(List.of());
+
+        StreakResponse noCheckIns = dailyCheckInService.calculateStreak(testUser);
+        assertEquals(0, noCheckIns.getCurrentStreak());
+        assertEquals(45L, noCheckIns.getCleanDays());
+
+        // Checked in 2 days ago and today (missed yesterday): check-in streak is 1, cleanDays stays 45
+        when(dailyCheckInRepository.findByUserOrderByDateAsc(testUser)).thenReturn(List.of(
+                createCheckIn(LocalDate.now().minusDays(2), CheckInStatus.SUCCESS),
+                createCheckIn(LocalDate.now(), CheckInStatus.STRUGGLING)
+        ));
+        StreakResponse missedTap = dailyCheckInService.calculateStreak(testUser);
+        assertEquals(1, missedTap.getCurrentStreak());
+        assertEquals(45L, missedTap.getCleanDays());
+
+        // Relapse today resets both currentStreak and cleanDays to 0
+        when(dailyCheckInRepository.findByUserOrderByDateAsc(testUser)).thenReturn(List.of(
+                createCheckIn(LocalDate.now().minusDays(2), CheckInStatus.SUCCESS),
+                createCheckIn(LocalDate.now(), CheckInStatus.RELAPSE)
+        ));
+        StreakResponse relapsed = dailyCheckInService.calculateStreak(testUser);
+        assertEquals(0, relapsed.getCurrentStreak());
+        assertEquals(0L, relapsed.getCleanDays());
+    }
 }

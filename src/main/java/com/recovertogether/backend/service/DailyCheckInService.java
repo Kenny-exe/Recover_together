@@ -15,10 +15,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import com.recovertogether.backend.enums.NotificationType;
+import org.springframework.data.domain.PageRequest;
 import java.time.LocalDate;
-import com.recovertogether.backend.dto.WeeklyReportResponse;
-
+import java.time.temporal.ChronoUnit;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 
 @Service
 public class DailyCheckInService
@@ -67,55 +69,98 @@ public class DailyCheckInService
         StreakResponse streak=calculateStreak(currentUser);
         achievementService.checkMilestones(currentUser, streak.getCurrentStreak());
 
-        if(request.getStatus()==CheckInStatus.RELAPSE)
+        notifyPartnerIfNeeded(currentUser, request.getStatus(), null);
+    }
+
+    /**
+     * Updates today's check-in on the caller's local calendar day (creating it
+     * if they have not checked in yet). Partner alerts only fire when
+     * transitioning into RELAPSE or NEED_SUPPORT so edits do not spam.
+     */
+    @Transactional
+    public CheckInResponse updateTodayCheckIn(CheckInRequest request)
+    {
+        User currentUser = (User) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
+        LocalDate today = UserTimeZone.today(currentUser);
+
+        DailyCheckIn existing = dailyCheckInRepository.findByUserAndDate(currentUser, today).orElse(null);
+        CheckInStatus previousStatus = existing == null ? null : existing.getStatus();
+
+        DailyCheckIn checkIn = existing != null ? existing : new DailyCheckIn();
+        checkIn.setUser(currentUser);
+        checkIn.setDate(today);
+        checkIn.setStatus(request.getStatus());
+        checkIn.setNote(request.getNote());
+
+        DailyCheckIn saved = dailyCheckInRepository.save(checkIn);
+        StreakResponse streak = calculateStreak(currentUser);
+        achievementService.checkMilestones(currentUser, streak.getCurrentStreak());
+
+        notifyPartnerIfNeeded(currentUser, request.getStatus(), previousStatus);
+
+        return new CheckInResponse(saved != null ? saved : checkIn);
+    }
+
+    private void notifyPartnerIfNeeded(User currentUser, CheckInStatus newStatus, CheckInStatus previousStatus)
+    {
+        if (newStatus == CheckInStatus.RELAPSE && previousStatus != CheckInStatus.RELAPSE)
         {
-
-            PartnerRequest partnerRequest=partnerRequestRepository.findFirstBySenderAndStatus(currentUser, PartnerRequestStatus.ACCEPTED).orElseGet(()->
-            partnerRequestRepository.findFirstByReceiverAndStatus(currentUser,PartnerRequestStatus.ACCEPTED).orElse(null));
-
-            if(partnerRequest!=null)
+            User partner = findActivePartner(currentUser);
+            if (partner != null)
             {
-                User partner;
-
-                if(partnerRequest.getSender().getId().equals(currentUser.getId()))
-                {
-                    partner=partnerRequest.getReceiver();
-                }
-                else
-                {
-                    partner=partnerRequest.getSender();
-                }
-
-                notificationService.createNotification(partner, NotificationType.PARTNER_RELAPSE,currentUser.getName()+" reported a relapse today");
+                notificationService.createNotification(
+                        partner,
+                        NotificationType.PARTNER_RELAPSE,
+                        currentUser.getName() + " reported a relapse today"
+                );
             }
         }
-        else if(request.getStatus()==CheckInStatus.NEED_SUPPORT)
+        else if (newStatus == CheckInStatus.NEED_SUPPORT && previousStatus != CheckInStatus.NEED_SUPPORT)
         {
-            PartnerRequest partnerRequest=partnerRequestRepository.findFirstBySenderAndStatus(currentUser, PartnerRequestStatus.ACCEPTED).orElseGet(()->
-            partnerRequestRepository.findFirstByReceiverAndStatus(currentUser,PartnerRequestStatus.ACCEPTED).orElse(null));
-
-            if(partnerRequest!=null)
+            User partner = findActivePartner(currentUser);
+            if (partner != null)
             {
-                User partner;
-
-                if(partnerRequest.getSender().getId().equals(currentUser.getId()))
-                {
-                    partner=partnerRequest.getReceiver();
-                }
-                else
-                {
-                    partner=partnerRequest.getSender();
-                }
-
-                notificationService.createNotification(partner, NotificationType.SUPPORT_REQUEST,"Your partner may need some support right now.");
+                notificationService.createNotification(
+                        partner,
+                        NotificationType.SUPPORT_REQUEST,
+                        "Your partner may need some support right now."
+                );
             }
         }
     }
 
+    private User findActivePartner(User currentUser)
+    {
+        PartnerRequest partnerRequest = partnerRequestRepository
+                .findFirstBySenderAndStatus(currentUser, PartnerRequestStatus.ACCEPTED)
+                .orElseGet(() -> partnerRequestRepository
+                        .findFirstByReceiverAndStatus(currentUser, PartnerRequestStatus.ACCEPTED)
+                        .orElse(null));
+
+        if (partnerRequest == null)
+        {
+            return null;
+        }
+        return partnerRequest.getSender().getId().equals(currentUser.getId())
+                ? partnerRequest.getReceiver()
+                : partnerRequest.getSender();
+    }
+
+    private static final int MAX_HISTORY_LIMIT = 365;
+
     public List<CheckInResponse> getHistory(int limit)
     {
+        if (limit < 1)
+        {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Limit must be at least 1");
+        }
+        int effectiveLimit = Math.min(limit, MAX_HISTORY_LIMIT);
         User currentUser=(User) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
-        return dailyCheckInRepository.findByUserOrderByDateDesc(currentUser).stream().limit(limit).map(CheckInResponse::new).toList();
+        return dailyCheckInRepository
+                .findByUserOrderByDateDesc(currentUser, PageRequest.of(0, effectiveLimit))
+                .stream()
+                .map(CheckInResponse::new)
+                .toList();
     }
 
     public CheckInResponse getLatestCheckIn()
@@ -133,9 +178,11 @@ public class DailyCheckInService
         List<DailyCheckIn> checkIns =
                 dailyCheckInRepository.findByUserOrderByDateAsc(user);
 
+        long cleanDays = computeCleanDays(user, checkIns);
+
         if(checkIns.isEmpty())
         {
-            return new StreakResponse(0,0);
+            return new StreakResponse(0, 0, cleanDays);
         }
 
         int currentRun = 0;
@@ -176,8 +223,11 @@ public class DailyCheckInService
         LocalDate yesterday = today.minusDays(1);
         LocalDate latestDate = latestCheckIn.getDate();
 
+        // Tolerate latestDate == today + 1 when a user shifts timezone westward
+        // after submitting today's check-in so an active streak is never reset.
         if (latestCheckIn.getStatus() != CheckInStatus.RELAPSE
-                && (latestDate.equals(today) || latestDate.equals(yesterday)))
+                && !latestDate.isBefore(yesterday)
+                && !latestDate.isAfter(today.plusDays(1)))
         {
             for(int i = checkIns.size()-1; i >= 0; i--)
             {
@@ -213,8 +263,60 @@ public class DailyCheckInService
 
         return new StreakResponse(
                 currentStreak,
-                bestStreak
+                bestStreak,
+                cleanDays
         );
+    }
+
+    /**
+     * Computes clean-day time independently of app check-in streaks so missing
+     * a daily tap does not erase recovery progress:
+     * - If a relapse occurred on or after sobrietyStartDate (or no start date
+     *   is set), counts days elapsed since the latest relapse (0 on relapse day).
+     * - Else if sobrietyStartDate is set, counts days elapsed since that date.
+     * - Else if check-ins exist with no relapse, counts inclusive days since
+     *   the earliest check-in.
+     */
+    private long computeCleanDays(User user, List<DailyCheckIn> checkIns)
+    {
+        LocalDate today = UserTimeZone.today(user);
+        LocalDate sobrietyStart = user == null ? null : user.getSobrietyStartDate();
+
+        LocalDate lastRelapseDate = null;
+        LocalDate earliestCheckInDate = null;
+        for (DailyCheckIn checkIn : checkIns)
+        {
+            if (checkIn.getDate() == null)
+            {
+                continue;
+            }
+            if (earliestCheckInDate == null || checkIn.getDate().isBefore(earliestCheckInDate))
+            {
+                earliestCheckInDate = checkIn.getDate();
+            }
+            if (checkIn.getStatus() == CheckInStatus.RELAPSE
+                    && (lastRelapseDate == null || checkIn.getDate().isAfter(lastRelapseDate)))
+            {
+                lastRelapseDate = checkIn.getDate();
+            }
+        }
+
+        if (lastRelapseDate != null && (sobrietyStart == null || !sobrietyStart.isAfter(lastRelapseDate)))
+        {
+            return Math.max(0L, ChronoUnit.DAYS.between(lastRelapseDate, today));
+        }
+
+        if (sobrietyStart != null)
+        {
+            return Math.max(0L, ChronoUnit.DAYS.between(sobrietyStart, today));
+        }
+
+        if (earliestCheckInDate != null)
+        {
+            return Math.max(1L, ChronoUnit.DAYS.between(earliestCheckInDate, today) + 1);
+        }
+
+        return 0L;
     }
 
 
@@ -246,7 +348,14 @@ public class DailyCheckInService
 
         StreakResponse streak = getStreak();
 
-        return new CheckInStatsResponse(totalCheckIns, successCount, relapseCount, successRate, streak.getCurrentStreak(),streak.getBestStreak());
+        return new CheckInStatsResponse(
+                totalCheckIns,
+                successCount,
+                relapseCount,
+                successRate,
+                streak.getCurrentStreak(),
+                streak.getBestStreak(),
+                streak.getCleanDays());
     }
 
     public WeeklyReportResponse getWeeklyReport()
@@ -267,13 +376,23 @@ public class DailyCheckInService
                                 weekAgo
                         );
 
-        long relapseDays =
-                checkIns.stream()
-                        .filter(c ->
-                                c.getStatus() ==
-                                        CheckInStatus.RELAPSE)
-                        .count();
+        Map<CheckInStatus, Long> breakdown = new EnumMap<>(CheckInStatus.class);
+        for (CheckInStatus status : CheckInStatus.values())
+        {
+            breakdown.put(status, 0L);
+        }
+        for (DailyCheckIn checkIn : checkIns)
+        {
+            if (checkIn.getStatus() != null)
+            {
+                breakdown.merge(checkIn.getStatus(), 1L, Long::sum);
+            }
+        }
 
+        long relapseDays = breakdown.get(CheckInStatus.RELAPSE);
+        long strugglingDays = breakdown.get(CheckInStatus.STRUGGLING);
+        long strongUrgeDays = breakdown.get(CheckInStatus.STRONG_URGE);
+        long needSupportDays = breakdown.get(CheckInStatus.NEED_SUPPORT);
         long successDays = checkIns.size() - relapseDays;
 
         double successRate = 0.0;
@@ -289,11 +408,17 @@ public class DailyCheckInService
                 calculateStreak(currentUser);
 
         return new WeeklyReportResponse(
+                checkIns.size(),
                 successDays,
                 relapseDays,
+                strugglingDays,
+                strongUrgeDays,
+                needSupportDays,
                 successRate,
                 streak.getCurrentStreak(),
-                streak.getBestStreak()
+                streak.getBestStreak(),
+                streak.getCleanDays(),
+                breakdown
         );
     }
 }

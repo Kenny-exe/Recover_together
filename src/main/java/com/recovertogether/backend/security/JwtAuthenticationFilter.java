@@ -1,8 +1,13 @@
 package com.recovertogether.backend.security;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import com.recovertogether.backend.dto.ErrorResponse;
 import com.recovertogether.backend.entity.User;
 import com.recovertogether.backend.repository.UserRepository;
 import com.recovertogether.backend.service.JwtService;
+import com.recovertogether.backend.service.JwtService.ParsedToken;
 import com.recovertogether.backend.service.JwtService.TokenValidationResult;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -10,6 +15,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
@@ -28,16 +35,34 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtService jwtService;
     private final UserRepository userRepository;
+    private final ObjectMapper objectMapper;
 
-    public JwtAuthenticationFilter(JwtService jwtService, UserRepository userRepository) {
+    @Autowired
+    public JwtAuthenticationFilter(JwtService jwtService,
+                                   UserRepository userRepository,
+                                   ObjectMapper objectMapper) {
         this.jwtService = jwtService;
         this.userRepository = userRepository;
+        this.objectMapper = objectMapper;
+    }
+
+    public JwtAuthenticationFilter(JwtService jwtService, UserRepository userRepository) {
+        this(jwtService, userRepository, defaultObjectMapper());
+    }
+
+    private static ObjectMapper defaultObjectMapper() {
+        ObjectMapper mapper = new ObjectMapper();
+        mapper.registerModule(new JavaTimeModule());
+        mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+        return mapper;
     }
 
     private boolean isPublicPath(String path) {
         if (path == null) return false;
         return path.equals("/auth/login")
                 || path.equals("/auth/refresh")
+                || path.equals("/auth/forgot-password")
+                || path.equals("/auth/reset-password")
                 || path.equals("/users/register")
                 || path.equals("/health")
                 || path.startsWith("/swagger-ui")
@@ -68,38 +93,29 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         String token = authHeader.substring(7);
 
         try {
-            if (!jwtService.validateToken(token)) {
-                TokenValidationResult validationResult = jwtService.validateTokenDetailed(token);
-                response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-                response.setContentType("application/json");
-                if (validationResult == TokenValidationResult.EXPIRED) {
-                    response.getWriter().write("{\"message\":\"Token has expired\"}");
-                } else {
-                    response.getWriter().write("{\"message\":\"Invalid token\"}");
-                }
+            ParsedToken parsed = jwtService.parseToken(token);
+            if (parsed == null || !parsed.isValid()) {
+                String message = parsed != null && parsed.status() == TokenValidationResult.EXPIRED
+                        ? "Token has expired"
+                        : "Invalid token";
+                writeUnauthorized(response, message);
                 return;
             }
 
-            String email = jwtService.extractEmail(token);
-            User user = userRepository.findByEmail(email).orElse(null);
-
+            User user = resolveUser(parsed);
             if (user == null) {
-                response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-                response.setContentType("application/json");
-                response.getWriter().write("{\"message\":\"User not found\"}");
+                writeUnauthorized(response, "User not found");
                 return;
             }
 
             // Check if token was issued before a global session invalidation event (e.g. password change)
             if (user.getTokensInvalidatedBefore() != null) {
-                Date issuedAt = jwtService.extractIssuedAt(token);
+                Date issuedAt = parsed.issuedAt();
                 if (issuedAt != null) {
                     LocalDateTime iat = LocalDateTime.ofInstant(issuedAt.toInstant(), ZoneId.systemDefault());
                     // Allow 1-second clock skew tolerance
                     if (iat.isBefore(user.getTokensInvalidatedBefore().minusSeconds(1))) {
-                        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-                        response.setContentType("application/json");
-                        response.getWriter().write("{\"message\":\"Token has been invalidated\"}");
+                        writeUnauthorized(response, "Token has been invalidated");
                         return;
                     }
                 }
@@ -108,7 +124,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             LocalDateTime now = LocalDateTime.now();
             if (user.getLastSeen() == null || user.getLastSeen().isBefore(now.minusMinutes(5))) {
                 user.setLastSeen(now);
-                userRepository.save(user);
+                if (user.getId() != null) {
+                    userRepository.updateLastSeen(user.getId(), now);
+                }
             }
 
             UsernamePasswordAuthenticationToken auth =
@@ -118,12 +136,29 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         } catch (Exception e) {
             logger.debug("Authentication processing failure: {}", e.getMessage());
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            response.setContentType("application/json");
-            response.getWriter().write("{\"message\":\"Invalid or expired token\"}");
+            writeUnauthorized(response, "Invalid or expired token");
             return;
         }
 
         filterChain.doFilter(request, response);
+    }
+
+    private User resolveUser(ParsedToken parsed) {
+        if (parsed.userId() != null) {
+            return userRepository.findById(parsed.userId()).orElse(null);
+        }
+        if (parsed.subject() != null && !parsed.subject().isBlank()) {
+            return userRepository.findByEmail(parsed.subject()).orElse(null);
+        }
+        return null;
+    }
+
+    private void writeUnauthorized(HttpServletResponse response, String message) throws IOException {
+        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        objectMapper.writeValue(response.getWriter(), new ErrorResponse(
+                LocalDateTime.now(),
+                HttpServletResponse.SC_UNAUTHORIZED,
+                message));
     }
 }

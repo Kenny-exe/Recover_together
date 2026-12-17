@@ -7,6 +7,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.constraints.Size;
 
 import com.recovertogether.backend.enums.ReminderWindow;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 
@@ -47,6 +48,10 @@ public class User {
     @Column(nullable = false, length = 64)
     private String timezone = DEFAULT_TIMEZONE;
 
+    /** Optional recovery/sobriety start date (in user's local calendar) for clean-day tracking. */
+    @Column
+    private LocalDate sobrietyStartDate;
+
     @Column
     private int failedLoginAttempts = 0;
 
@@ -59,6 +64,10 @@ public class User {
     /** Global mobile-push switch. In-app notifications are unaffected. */
     @Column(nullable = false)
     private boolean pushNotificationsEnabled = true;
+
+    /** When true, lock-screen FCM pushes replace sensitive details with generic copy. */
+    @Column(nullable = false)
+    private boolean discreetNotifications = false;
 
     /** Quiet hours suppress non-SOS push in the user's own timezone. */
     @Column(nullable = false)
@@ -117,6 +126,10 @@ public class User {
 
     public void setTimezone(String timezone) {this.timezone = timezone;}
 
+    public LocalDate getSobrietyStartDate() {return sobrietyStartDate;}
+
+    public void setSobrietyStartDate(LocalDate sobrietyStartDate) {this.sobrietyStartDate = sobrietyStartDate;}
+
     public int getFailedLoginAttempts() { return failedLoginAttempts; }
 
     public void setFailedLoginAttempts(int failedLoginAttempts) { this.failedLoginAttempts = failedLoginAttempts; }
@@ -132,6 +145,10 @@ public class User {
     public boolean isPushNotificationsEnabled() {return pushNotificationsEnabled;}
 
     public void setPushNotificationsEnabled(boolean pushNotificationsEnabled) {this.pushNotificationsEnabled = pushNotificationsEnabled;}
+
+    public boolean isDiscreetNotifications() {return discreetNotifications;}
+
+    public void setDiscreetNotifications(boolean discreetNotifications) {this.discreetNotifications = discreetNotifications;}
 
     public boolean isQuietHoursEnabled() {return quietHoursEnabled;}
 

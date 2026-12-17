@@ -103,7 +103,7 @@ class UserControllerTest {
     @Test
     @DisplayName("PUT /users/{id} on own account successfully updates and returns UserResponse")
     void testUpdateOwnAccountSuccess() {
-        UpdateProfileRequest updatedInput = new UpdateProfileRequest("Alice Updated", "alice_new@example.com");
+        UpdateProfileRequest updatedInput = new UpdateProfileRequest("Alice Updated", "alice_new@example.com", null, "Password123!");
 
         when(userRepository.findById(1L)).thenReturn(Optional.of(currentUser));
         when(userRepository.existsByEmail("alice_new@example.com")).thenReturn(false);
@@ -114,13 +114,14 @@ class UserControllerTest {
         assertNotNull(response);
         assertEquals("Alice Updated", response.getName());
         assertEquals("alice_new@example.com", response.getEmail());
+        verify(userService).verifyPasswordForEmailChange(currentUser, "Password123!");
         verify(userRepository).save(currentUser);
     }
 
     @Test
     @DisplayName("PUT /users/{id} on own account with duplicate email throws 400 Bad Request")
     void testUpdateOwnAccountDuplicateEmail() {
-        UpdateProfileRequest updatedInput = new UpdateProfileRequest("Alice", "existing@example.com");
+        UpdateProfileRequest updatedInput = new UpdateProfileRequest("Alice", "existing@example.com", null, "Password123!");
 
         when(userRepository.findById(1L)).thenReturn(Optional.of(currentUser));
         when(userRepository.existsByEmail("existing@example.com")).thenReturn(true);
@@ -132,6 +133,7 @@ class UserControllerTest {
 
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
         assertEquals("Email is already registered", ex.getReason());
+        verify(userService).verifyPasswordForEmailChange(currentUser, "Password123!");
         verify(userRepository, never()).save(any());
     }
 
@@ -140,9 +142,9 @@ class UserControllerTest {
     void testDeleteOwnAccountSuccess() {
         when(userRepository.findById(1L)).thenReturn(Optional.of(currentUser));
 
-        String result = userController.deleteUser(1L, new DeleteAccountRequest("Password123!"));
+        Map<String, String> result = userController.deleteUser(1L, new DeleteAccountRequest("Password123!"));
 
-        assertEquals("User deleted successfully", result);
+        assertEquals("User deleted successfully", result.get("message"));
         verify(userService).verifyPasswordForAccountDeletion(currentUser, "Password123!");
         verify(userRepository).delete(currentUser);
     }
@@ -246,7 +248,7 @@ class UserControllerTest {
     }
 
     @Test
-    @DisplayName("GET /users/{id} returns UserResponse DTO")
+    @DisplayName("GET /users/{id} returns UserResponse DTO for own id")
     void testGetUserByIdReturnsDto() {
         when(userRepository.findById(1L)).thenReturn(Optional.of(currentUser));
 
@@ -258,7 +260,20 @@ class UserControllerTest {
     }
 
     @Test
-    @DisplayName("PUT /users/me updates the current user's profile with normalized email")
+    @DisplayName("GET /users/{id} for another user throws 403 Forbidden without querying DB (enumeration prevention)")
+    void testGetOtherUserByIdForbidden() {
+        ResponseStatusException ex = assertThrows(
+                ResponseStatusException.class,
+                () -> userController.getUserById(2L)
+        );
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        assertEquals("You cannot view another user's profile", ex.getReason());
+        verify(userRepository, never()).findById(any());
+    }
+
+    @Test
+    @DisplayName("PUT /users/me updates the current user's profile with normalized email without requiring password when email is unchanged")
     void testUpdateMeNormalizesEmail() {
         UpdateProfileRequest request = new UpdateProfileRequest("Alice Prime", "  Alice@Example.COM  ");
 
@@ -270,14 +285,32 @@ class UserControllerTest {
         assertEquals("Alice Prime", response.getName());
         assertEquals("alice@example.com", response.getEmail());
         assertEquals("alice@example.com", currentUser.getEmail());
+        verify(userService, never()).verifyPasswordForEmailChange(any(), any());
         verify(userRepository).save(currentUser);
         verify(auditLogService).log(any(), eq(1L), eq("alice@example.com"), any());
     }
 
     @Test
+    @DisplayName("PUT /users/me changing email without password fails before saving")
+    void testUpdateMeEmailChangeRequiresPassword() {
+        UpdateProfileRequest request = new UpdateProfileRequest("Alice", "alice_new@example.com");
+        doThrow(new ResponseStatusException(HttpStatus.BAD_REQUEST, "Current password is required to change email"))
+                .when(userService).verifyPasswordForEmailChange(currentUser, null);
+
+        ResponseStatusException ex = assertThrows(
+                ResponseStatusException.class,
+                () -> userController.updateCurrentUser(request)
+        );
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertEquals("Current password is required to change email", ex.getReason());
+        verify(userRepository, never()).save(any());
+    }
+
+    @Test
     @DisplayName("PUT /users/me with duplicate email throws 400 and does not save")
     void testUpdateMeDuplicateEmail() {
-        UpdateProfileRequest request = new UpdateProfileRequest("Alice", "taken@example.com");
+        UpdateProfileRequest request = new UpdateProfileRequest("Alice", "taken@example.com", null, "Password123!");
 
         when(userRepository.existsByEmail("taken@example.com")).thenReturn(true);
 
@@ -287,6 +320,7 @@ class UserControllerTest {
         );
 
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(userService).verifyPasswordForEmailChange(currentUser, "Password123!");
         verify(userRepository, never()).save(any());
     }
 

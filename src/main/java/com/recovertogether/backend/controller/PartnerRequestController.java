@@ -2,6 +2,7 @@ package com.recovertogether.backend.controller;
 
 import com.recovertogether.backend.dto.*;
 import com.recovertogether.backend.service.PartnerRequestService;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
@@ -23,6 +24,13 @@ public class PartnerRequestController
         return new MessageResponse("Partner request sent");
     }
 
+    @DeleteMapping("/request/{requestId}")
+    public MessageResponse cancelRequest(@PathVariable Long requestId)
+    {
+        partnerRequestService.cancelRequest(requestId);
+        return new MessageResponse("Partner request cancelled");
+    }
+
     @PostMapping("/accept/{requestId}")
     public MessageResponse acceptRequest(@PathVariable Long requestId)
     {
@@ -35,6 +43,18 @@ public class PartnerRequestController
     {
         partnerRequestService.rejectRequest(requestId);
         return new MessageResponse("Request rejected");
+    }
+
+    @PostMapping("/invite")
+    public PartnerInviteResponse createInvite()
+    {
+        return partnerRequestService.createInviteCode();
+    }
+
+    @PostMapping("/invite/accept")
+    public PartnerResponse acceptInvite(@Valid @RequestBody AcceptInviteRequest request)
+    {
+        return partnerRequestService.acceptInviteCode(request.getCode());
     }
 
     @GetMapping("/requests")

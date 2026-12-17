@@ -22,6 +22,11 @@ public class SupportRequest {
     @Column(length = 500)
     private String note;
 
+    @Column(nullable = false)
+    private boolean acknowledged = false;
+
+    private LocalDateTime acknowledgedAt;
+
     private LocalDateTime createdAt;
 
     @PrePersist
@@ -68,6 +73,22 @@ public class SupportRequest {
 
     public void setNote(String note) {
         this.note = note;
+    }
+
+    public boolean isAcknowledged() {
+        return acknowledged;
+    }
+
+    public void setAcknowledged(boolean acknowledged) {
+        this.acknowledged = acknowledged;
+    }
+
+    public LocalDateTime getAcknowledgedAt() {
+        return acknowledgedAt;
+    }
+
+    public void setAcknowledgedAt(LocalDateTime acknowledgedAt) {
+        this.acknowledgedAt = acknowledgedAt;
     }
 
     public LocalDateTime getCreatedAt() {

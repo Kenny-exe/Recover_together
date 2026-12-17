@@ -64,6 +64,12 @@ public class UserController
     @GetMapping("/{id}")
     public UserResponse getUserById(@PathVariable Long id)
     {
+        User currentUser = (User) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
+        if (!currentUser.getId().equals(id))
+        {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You cannot view another user's profile");
+        }
+
         User user = userRepository.findById(id).orElseThrow(() ->
                 new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
         return new UserResponse(user);
@@ -71,7 +77,7 @@ public class UserController
 
     //DELETE
     @DeleteMapping("/{id}")
-    public String deleteUser(@PathVariable Long id, @Valid @RequestBody DeleteAccountRequest request)
+    public Map<String, String> deleteUser(@PathVariable Long id, @Valid @RequestBody DeleteAccountRequest request)
     {
         User currentUser = (User) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
         if (!currentUser.getId().equals(id))
@@ -83,7 +89,7 @@ public class UserController
                 new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
         userService.verifyPasswordForAccountDeletion(user, request.getPassword());
         removeAccount(user);
-        return "User deleted successfully";
+        return Map.of("message", "User deleted successfully");
     }
 
     //SELF-SERVICE DELETE (mobile account-deletion flow)
@@ -130,13 +136,17 @@ public class UserController
 
     private UserResponse applyProfileUpdate(User target, UpdateProfileRequest request)
     {
-        String normalizedEmail = request.getEmail().trim().toLowerCase();
+        String normalizedEmail = request.getEmail().trim().toLowerCase(java.util.Locale.ROOT);
         String normalizedTimezone = UserTimeZone.normalize(request.getTimezone());
+        boolean emailChanged = !target.getEmail().equalsIgnoreCase(normalizedEmail);
 
-        if (!target.getEmail().equalsIgnoreCase(normalizedEmail)
-                && userRepository.existsByEmail(normalizedEmail))
+        if (emailChanged)
         {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Email is already registered");
+            userService.verifyPasswordForEmailChange(target, request.getCurrentPassword());
+            if (userRepository.existsByEmail(normalizedEmail))
+            {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Email is already registered");
+            }
         }
 
         target.setName(request.getName().trim());
@@ -144,6 +154,18 @@ public class UserController
 
         if (normalizedTimezone != null) {
             target.setTimezone(normalizedTimezone);
+        }
+
+        if (Boolean.TRUE.equals(request.getClearSobrietyStartDate())) {
+            target.setSobrietyStartDate(null);
+        } else if (request.getSobrietyStartDate() != null) {
+            java.time.LocalDate userToday = UserTimeZone.today(target);
+            if (request.getSobrietyStartDate().isAfter(userToday)) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Sobriety start date cannot be in the future");
+            }
+            target.setSobrietyStartDate(request.getSobrietyStartDate());
         }
 
         User saved = userRepository.save(target);

@@ -52,6 +52,7 @@ const PUBLIC = new Set([
 const PROP_NOTES = {
   NotificationPreferencesRequest: { typePreferences: 'map of NotificationType name -> boolean' },
   NotificationPreferencesResponse: { typePreferences: 'map of NotificationType name -> boolean' },
+  WeeklyReportResponse: { statusBreakdown: 'map of CheckInStatus name -> integer count' },
 };
 
 function refName(schema) {

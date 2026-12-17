@@ -3,6 +3,7 @@ package com.recovertogether.backend.service;
 import com.recovertogether.backend.dto.ChatMessageResponse;
 import com.recovertogether.backend.dto.UnreadCountResponse;
 import com.recovertogether.backend.entity.Message;
+import com.recovertogether.backend.entity.PartnerRequest;
 import com.recovertogether.backend.entity.User;
 import com.recovertogether.backend.enums.NotificationType;
 import com.recovertogether.backend.enums.PartnerRequestStatus;
@@ -19,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 @Service
 public class MessageService
@@ -178,8 +180,33 @@ public class MessageService
     {
         User currentUser=(User) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
 
-        long count=messageRepository.countByReceiverAndReadFalse(currentUser);
+        Optional<User> activePartner = findActivePartner(currentUser);
+        if (activePartner.isEmpty())
+        {
+            return new UnreadCountResponse(0);
+        }
+
+        long count = messageRepository.countByReceiverAndSenderAndReadFalse(currentUser, activePartner.get());
         return new UnreadCountResponse(count);
+    }
+
+    private Optional<User> findActivePartner(User currentUser)
+    {
+        Optional<PartnerRequest> asSender =
+                partnerRequestRepository.findFirstBySenderAndStatus(currentUser, PartnerRequestStatus.ACCEPTED);
+        if (asSender.isPresent())
+        {
+            return Optional.ofNullable(asSender.get().getReceiver());
+        }
+
+        Optional<PartnerRequest> asReceiver =
+                partnerRequestRepository.findFirstByReceiverAndStatus(currentUser, PartnerRequestStatus.ACCEPTED);
+        if (asReceiver.isPresent())
+        {
+            return Optional.ofNullable(asReceiver.get().getSender());
+        }
+
+        return Optional.empty();
     }
 }
 

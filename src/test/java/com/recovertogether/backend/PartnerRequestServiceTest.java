@@ -266,6 +266,9 @@ class PartnerRequestServiceTest {
 
         assertEquals(PartnerRequestStatus.ACCEPTED, request.getStatus());
         verify(partnerRequestRepository).save(request);
+        verify(userRepository).findAllByIdInOrderByIdAscForUpdate(java.util.List.of(1L, 2L));
+        verify(partnerRequestRepository).rejectOtherPendingRequestsForPair(
+                sender, receiver, 10L, PartnerRequestStatus.PENDING, PartnerRequestStatus.REJECTED);
     }
 
     @Test
